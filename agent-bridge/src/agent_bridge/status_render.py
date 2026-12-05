@@ -117,8 +117,9 @@ def job_marks(job):
     return ",".join(filter(None, (f"memory={job.memory_cap}", f"cpu={job.cpu_cap}", context_mark(job))))
 
 
-def job_status(job):
-    text, mark = status_line(job), context_mark(job)
+def job_status(job, *, include_resources=True):
+    text = status_line(job, include_resources=include_resources)
+    mark = context_mark(job) if include_resources else ""
     if job.pending_switch:
         target = switch_label(job.pending_switch)
         text += (f"; compacting before switch to {target}" if job.running
@@ -126,12 +127,13 @@ def job_status(job):
     return f"{text} {mark}" if mark else text
 
 
-def status_line(job):
+def status_line(job, *, include_resources=True):
     name = label(job)
+    resources = f" memory={job.memory_cap} cpu={job.cpu_cap}" if include_resources else ""
     if not job.running:
-        return f"status: {name} {job.state} memory={job.memory_cap} cpu={job.cpu_cap}"
+        return f"status: {name} {job.state}{resources}"
     if job.waiting or job.in_flight:
-        return f"status: {name} {job.stall.reason} memory={job.memory_cap} cpu={job.cpu_cap}"
+        return f"status: {name} {job.stall.reason}{resources}"
     if job.state in {"waiting_for_heavy", "paused", "blocked_on_question"}:
         return f"status: {name} {job.reason}"
     if job.state == "waiting_for_root":
@@ -151,7 +153,7 @@ def status_line(job):
         text += f"; native {description} at {native['at']}"
     elif job.started_at:
         text += "; no native event observed since the latest request"
-    return text + f" memory={job.memory_cap} cpu={job.cpu_cap}"
+    return text + resources
 
 
 def switch_label(switch):

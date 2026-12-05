@@ -1,7 +1,9 @@
 """Check Bash/Zsh startup without launching apps or printing credentials."""
 
 import os
+import pty
 import subprocess
+import tempfile
 from pathlib import Path
 
 root = Path(__file__).resolve().parents[1]
@@ -63,3 +65,34 @@ for shell in ("bash", "zsh"):
     assert quiet.returncode == 0 and quiet.stdout == "" and quiet.stderr == "", (
         shell + " non-interactive startup was not quiet")
     print(shell + ": reload preserves cwd/PATH, required tools resolve, non-interactive startup is quiet")
+
+    with tempfile.TemporaryDirectory(prefix="agy-launch-") as directory:
+        fake_agy = Path(directory) / "agy"
+        fake_agy.write_text('#!/bin/sh\nprintf "%s\\n" "$@" >&2\n', encoding="utf-8")
+        fake_agy.chmod(0o700)
+        environment["PATH"] = directory + ":" + environment["PATH"]
+        aliases = shell_root / ".config/shell/aliases.sh"
+        argv = [shell, "-c", '. "$1"; shift; agy "$@"', "agy-test", str(aliases)]
+        master, terminal = pty.openpty()
+        try:
+            for arguments, expected in (
+                ([], ["--remote-control"]),
+                (["-r", "saved"], ["--remote-control", "-r", "saved"]),
+                (["--model", "test", "--print=hello"], ["--model", "test", "--print=hello"]),
+                (["--remote-control=false"], ["--remote-control=false"]),
+                (["--remote-agent"], ["--remote-agent"]),
+                (["acp"], ["acp"]),
+                (["remote-control", "status"], ["remote-control", "status"]),
+            ):
+                result = subprocess.run(argv + arguments, env=environment, stdin=terminal,
+                                        stdout=terminal, stderr=subprocess.PIPE, text=True,
+                                        check=True, timeout=5)
+                assert result.stderr.splitlines() == expected, (shell, arguments, result.stderr)
+            result = subprocess.run(argv + ["-c"], env=environment, stdin=subprocess.DEVNULL,
+                                    stdout=terminal, stderr=subprocess.PIPE, text=True,
+                                    check=True, timeout=5)
+            assert result.stderr.splitlines() == ["-c"]
+        finally:
+            os.close(terminal)
+            os.close(master)
+    print(shell + ": AGY starts Remote Control for interactive conversations and resumes")

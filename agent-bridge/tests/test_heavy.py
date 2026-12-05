@@ -277,12 +277,14 @@ def test_owners_and_watch_report_pressure_once(host, monkeypatch, tmp_path, caps
     assert "available=" in output.out and "heavy_queued=0" in output.out
     assert "WARNING: host overloaded" in output.err
     monkeypatch.setattr(watch, "JOBS", tmp_path / "absent")
-    clock = iter([0, 11, 22, 33, 44])
+    clock = iter([0, 61, 122, 183, 244])
     monkeypatch.setattr(watch.time, "time", lambda: next(clock))
     monkeypatch.setattr(watch.time, "sleep", lambda _: None)
     watch.watch(["absent"])
     output = capsys.readouterr().out
-    assert "host: available=" in output and output.count("WARNING: host overloaded") == 1
+    assert "host: available=" not in output
+    assert "heavy_queued=" not in output
+    assert output.count("WARNING: host overloaded") == 1
 
 
 def test_holder_record_contains_identity_but_no_arguments(host, monkeypatch):

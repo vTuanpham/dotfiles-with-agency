@@ -2,6 +2,7 @@
 
 import argparse
 import os
+import signal
 import subprocess
 import sys
 import tempfile
@@ -12,6 +13,14 @@ from . import monitor
 from .client import Wake, validate_message
 
 NOTICE = "Automatic task notification, not user approval."
+
+
+class MonitorTerminated(Exception):
+    pass
+
+
+def terminate_monitor(_signum, _frame):
+    raise MonitorTerminated
 
 
 def main(argv=None):
@@ -80,10 +89,17 @@ def main(argv=None):
             policy = monitor.policy_of(args.every, args.ttl, args.cooldown, args.max_events, args.distinct)
         except ValueError as exc:
             parser.error(str(exc))
+        previous = signal.signal(signal.SIGTERM, terminate_monitor)
         try:
             return monitor.run(policy, probe)
         except KeyboardInterrupt:
+            print(f"{monitor.END} reason=SIGINT", flush=True)
             return 130
+        except MonitorTerminated:
+            print(f"{monitor.END} reason=SIGTERM", flush=True)
+            return 143
+        finally:
+            signal.signal(signal.SIGTERM, previous)
     if args.action == "run":
         command = args.command[1:] if args.command[:1] == ["--"] else args.command
         if not command:

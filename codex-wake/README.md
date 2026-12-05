@@ -124,6 +124,20 @@ If a Codex build does not return that output until the command ends, the monitor
 still stops at its limits and the one closing notice carries every hit in its log. Check with a short run (`--ttl 1m
 --cooldown 30s` and a probe that is true) and see whether the first notice arrives before the command ends.
 
+### Diagnosing a terminated watcher
+
+The built-in monitor prints `wake-end: reason=SIGTERM` or
+`wake-end: reason=SIGINT` when it receives that signal and exits with
+143 or 130 respectively. A native completion code alone carries no sender
+identity. For a reproducible Linux watcher failure, launch a disposable
+copy under `strace -e trace=none -e signal=SIGTERM -o "$trace" -- COMMAND`
+with a private trace path. A delivered userspace signal can include
+`si_pid` in that log. [strace manual](https://strace.io/strace.1.html)
+
+For a resource-admitted command, keep
+[`agent-resources run`](../agent-resources/src/agent_resources/guide.md#host-admission-and-pressure)
+in the foreground outside any output filter.
+
 ## Why this mechanism
 
 The contracts below target **codex-cli 0.166.0**. On upgrades, check the

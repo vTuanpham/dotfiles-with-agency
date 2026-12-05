@@ -45,6 +45,7 @@ def doctor(store, label, machine):
         except (OSError, ValueError, RuntimeError, http.client.HTTPException,
                 subprocess.SubprocessError) as error:
             checks.append({"check": title, "ok": False, "detail": str(error)})
+        return checks[-1]["ok"]
 
     check("Tailscale", backend.hostname)
     check("User services", lambda: backend.command(
@@ -57,8 +58,15 @@ def doctor(store, label, machine):
             raise ValueError("No active preview with that name")
         if link.target.kind == "proxy":
             check("Local app", lambda: backend.probe(link.target.value, host=urlsplit(link.url).netloc))
-        check("Host DNS", lambda: socket.getaddrinfo(urlsplit(link.url).hostname, None) and "resolved")
-        check("HTTPS", lambda: f"HTTP {backend.probe(link.url)}")
+        hostname = urlsplit(link.url).hostname
+        if check("Host DNS", lambda: socket.getaddrinfo(hostname, None) and "resolved"):
+            check("HTTPS", lambda: f"HTTP {backend.probe(link.url)}")
+        else:
+            check(
+                "HTTPS",
+                lambda: f"HTTP {backend.probe(link.url, addresses=backend.local_addresses(hostname))}"
+                " via the local Tailscale address",
+            )
     if machine:
         print(json.dumps(checks))
     else:

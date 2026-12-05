@@ -106,9 +106,18 @@ Validate with the built binary first on PATH using this repository's filter
 checks below, then replace the user-local binary. Snapshot installation does not
 manage that binary; rerun these checks after an RTK upgrade.
 
-Use the printed `rtk recall HASH` or tee file path to retrieve a diagnostic.
+Use the printed `rtk recall HASH` to retrieve a diagnostic. The snapshot uses
+SQLite recovery. On an existing installation, switch with `rtk config recall sqlite`.
+For workspace-write sessions, set `retriever.database_path` in the live config to
+`recall.db` inside a private directory under the sandbox's writable temp root.
+Both RTK commands and `rtk recall` use that store. Temp cleanup can remove old
+captures, so save diagnostics you need to keep separately.
 For a command whose output must be retained byte for byte, capture its native
 streams to a scratch file before applying a display filter.
+
+For an admitted background job, put RTK inside
+[`agent-resources run`](../agent-resources/src/agent_resources/guide.md#host-admission-and-pressure).
+This keeps terminal interrupts attached to the admitted workload.
 
 ## Learning and filter patterns
 

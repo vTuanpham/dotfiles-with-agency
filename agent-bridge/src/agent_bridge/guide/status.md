@@ -206,6 +206,11 @@ its own harness.
 
 ## Bounded waits and one stall classifier (V1.2)
 
+`watch` reports worker state changes, wake events, a brief overload warning
+and new OOM kills in the shared worker slice. Use `agent-bridge owners` for
+host pressure, resource limits and historical OOM totals, or
+`agent-bridge status --json` for the structured readings.
+
 Before a long silent operation a worker can run:
 
 ```sh

@@ -82,6 +82,9 @@ def test_a_large_context_is_marked_on_the_status_and_owner_lines_and_a_small_one
     assert snapshot.jobs[0].context_tokens == 210_000
     VALIDATE.validate(json.loads(json.dumps(snapshot.to_dict())))
     assert status_render.job_status(snapshot.jobs[0]).endswith(" ctx=210k")
+    watch_line = status_render.job_status(snapshot.jobs[0], include_resources=False)
+    assert watch_line.startswith("status:")
+    assert all(field not in watch_line for field in ("memory=", "cpu=", "ctx="))
     assert "[memory=" in next(iter(status_render.owners(snapshot))) and "ctx=210k]" in next(
         iter(status_render.owners(snapshot)))
     core.save(big / "state.json", {**json.loads((big / "state.json").read_text()), "contextTokens": 90_000})

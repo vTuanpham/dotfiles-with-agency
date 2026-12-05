@@ -12,6 +12,8 @@ manager or runner just to match this list.
 - `uv` owns environments, interpreters, dependencies, locks and execution
   (`uv run`). Do not mix ad-hoc pip, virtualenvs or lock owners; document a
   genuinely imposed exception.
+  When an existing environment is ready and the workspace sandbox mounts uv's
+  cache read-only, use `uv run --no-cache --frozen --offline --no-sync …`.
 - Use `ty` at the latest release, pinned exactly while pre-1.0. Replace an
   existing mypy/pyright setup at the same scope, fixing its findings. Enable
   opt-in rules that catch real bugs, not intentional boundary checks.

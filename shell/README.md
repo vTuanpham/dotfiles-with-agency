@@ -9,7 +9,7 @@ Bash and Zsh startup.
 | `.zshenv`, `.zprofile`, `.zshrc` | Zsh startup, in Zsh's native order; `.zshrc` is the interactive part |
 | `.bash_profile`, `.profile`, `.bashrc`, `.bash_logout` | Bash startup; `.bash_profile` reads `.profile` |
 | `.config/shell/env.sh` | Shared environment and PATH for both shells; sources the private `~/.config/shell/secrets.local.sh` when it exists |
-| `.config/shell/aliases.sh` | Shared interactive shortcuts and Ranger's directory-return function |
+| `.config/shell/aliases.sh` | Shared interactive shortcuts, Ranger's directory-return function and [AGY Remote Control startup](../gemini/README.md#remote-control) |
 | `.local/libexec/agent-process-guard.py` | Shared shell-process correctness hook |
 | `.cuda_paths` | CUDA paths, sourced by the environment file |
 
@@ -158,6 +158,20 @@ bash -n shell/.bashrc
 
 From the repository root, `python3 -B tests/test_shell_startup.py` checks quiet
 startup, inherited paths, the working directory and tool resolution.
+
+## Python profiling in WSL
+
+With Linux `kernel.yama.ptrace_scope=1`, start a disposable fixture through
+the sampler so the profiler owns the child process:
+
+```sh
+profile=$(mktemp --suffix=.svg)
+py-spy record -o "$profile" -- python fixture.py
+```
+
+For an existing service, use its application timings or another profiling
+interface it exposes. Keep the host ptrace policy in place.
+[py-spy usage](https://github.com/benfred/py-spy#usage) · [Linux Yama policy](https://docs.kernel.org/admin-guide/LSM/Yama.html#ptrace-scope)
 
 ## Tool data locations
 

@@ -20,6 +20,10 @@ this machine. WSL remains the configuration owner; no Windows copy is needed.
 | `windows/ghostinthewsl/config.ghostinthewsl` | Beside the GhostInTheWSL executable (wherever you unpacked it) |
 | `windows/windows-terminal/settings.json` | Windows Terminal's `LocalState\settings.json`; normally beneath `%LOCALAPPDATA%\Packages\Microsoft.WindowsTerminal_8wekyb3d8bbwe` |
 
+The [startup configuration](../systemd/README.md#startup-and-timers) uses
+`hidden-run.js` to run the CUA logon action without a console and preserve
+its exit code.
+
 Install the SauceCodePro Nerd Font Propo SemiBold face in Windows. Ghost lists
 the same face as `SauceCodePro NFP SemiBold`. Open Ghost's config with `Ctrl+Shift+,`; reload it through the `Ctrl+Shift+P`
 command palette. Restart Ranger after changing its plugin files.

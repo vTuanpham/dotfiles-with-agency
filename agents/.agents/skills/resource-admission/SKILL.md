@@ -8,6 +8,7 @@ description: Run sustained CPU- or memory-heavy work through the host resource q
 Read `agent-resources guide` before a heavy run. Declare the expected peak with
 `agent-resources run --mem SIZE -- COMMAND ARGS...`; use measured needs when
 available. Estimates coordinate admission and do not enforce a memory limit.
+Put output filters inside the admitted command so terminal interrupts reach it.
 
 Never detach the command (`&`, `nohup`, `setsid`, daemonizing); the wrapper must
 stay its own process. Do not wrap worker runners, nest admission calls or queue

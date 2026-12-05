@@ -19,7 +19,9 @@ Codex CLI config under `~/.codex`.
   with `/hooks`.
 - The `ponytail` plugin is enabled in `config.toml` (`[plugins."ponytail@ponytail"]` and
   `[marketplaces.ponytail]`); see "Plugin: ponytail" in the top-level README. Its own hooks are not tracked
-  here; Codex asks you to trust them with `/hooks`.
+  here; Codex asks you to trust them with `/hooks`. A Git marketplace refresh can invalidate those approvals
+  when Codex fingerprints the cache's Git metadata. A local marketplace with a pinned bundle avoids
+  automatic Git refreshes and can be updated manually. [Codex issue #63133](https://github.com/openai/codex/issues/63133)
 - `preferred-codex-settings.config.toml`: an alternative set of preferred model and effort settings.
 - `model-catalogs/`: the generated model catalog's overrides and its hourly refresher; see its README. The
   generated catalog itself is not tracked.

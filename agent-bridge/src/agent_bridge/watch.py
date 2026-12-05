@@ -8,6 +8,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
 
+from agent_resources.resources import slice_name
+
 from . import groups, owner_binding, root_wake, status, status_render, waiting
 from .acknowledgements import INFORMATIONAL_ONLY_KINDS, displayed
 from .assessment import SILENCE_SECONDS
@@ -25,6 +27,8 @@ class WakeDelivery:
     scheduled: bool = False
     native_event_owners: set[str] = field(default_factory=set)
     notices: list[tuple[Path, str]] = field(default_factory=list)
+    host_warned: bool = False
+    oom_seen: dict[str, int] = field(default_factory=dict)
 
     def reset_cycle(self):
         self.reason = "empty"
@@ -156,7 +160,9 @@ def follow(owners, until_event=False, stall_min=SILENCE_SECONDS // 60, timeout=N
         offsets, identities, first = wake.offsets, wake.identities, wake.first
     notices, waits = {}, {}
     idle_ticks = 0
-    host_printed, host_warned, oom_seen = None, False, {}
+    host_warned = wake.host_warned if wake else False
+    oom_seen = wake.oom_seen if wake else {}
+    shared_slice = slice_name()
     shown_groups = set()
     while True:
         active_owners = owner_binding.filter_owners(
@@ -176,24 +182,20 @@ def follow(owners, until_event=False, stall_min=SILENCE_SECONDS // 60, timeout=N
                 snapshot = collector.collect(active_owners, stall_min, include_quotas=False)
         except owner_binding.RootMismatch:
             continue
-        now = collector.observed_at
-        host = status_render.pressure(snapshot.pressure, snapshot.heavy)
-        if host_printed is None or now - host_printed >= 60:
-            print(host, flush=True)
-            host_printed = now
         if snapshot.pressure.warning and not host_warned:
             print(
-                f"WARNING: host overloaded: {snapshot.pressure.warning}; pause heavy work | {host}",
+                f"WARNING: host overloaded: {snapshot.pressure.warning}; pause heavy work",
                 flush=True,
             )
             host_warned = True
+            if wake is not None:
+                wake.host_warned = True
         for group in snapshot.pressure.groups:
-            if Path(group.id).name == "codex.slice" and group.oom_kill is not None:
+            if Path(group.id).name == shared_slice and group.oom_kill is not None:
                 old = oom_seen.get(group.id)
-                if group.oom_kill and (old is None or group.oom_kill > old):
-                    change = "total recorded" if old is None else "increased"
+                if old is not None and group.oom_kill > old:
                     print(
-                        f"WARNING: codex.slice oom_kill={group.oom_kill} ({change}); pause heavy work",
+                        f"WARNING: {shared_slice} recorded {group.oom_kill - old} new OOM kill(s)",
                         flush=True,
                     )
                 oom_seen[group.id] = group.oom_kill
@@ -212,7 +214,7 @@ def follow(owners, until_event=False, stall_min=SILENCE_SECONDS // 60, timeout=N
                 if first or known and waits.get(job.id) != job.state:
                     if not shown(
                         path.parent,
-                        status_render.job_status(job),
+                        status_render.job_status(job, include_resources=False),
                         identity=wake.identity if wake else None,
                     ):
                         continue

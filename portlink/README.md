@@ -69,10 +69,11 @@ portlink doctor demo
 ```
 
 The checks distinguish the local app, host DNS, HTTPS and user service manager.
-An app may need the exact preview hostname/origin allowed in its configuration;
-the tool does not disable app protections. A host DNS failure is not proof that
-the phone's DNS also fails: check Tailscale/MagicDNS and any custom Secure DNS
-on the affected device. HTTPS certificate verification stays enabled.
+An app may need the exact preview hostname or origin in its allowlist. When host
+DNS fails, Doctor tests HTTPS through the local Tailscale node's addresses.
+The probe keeps the preview hostname for certificate verification and the HTTP
+request. Doctor still reports the DNS failure and exits nonzero. Check
+Tailscale/MagicDNS and Secure DNS separately on the affected device.
 
 ## Lifetime and ownership
 

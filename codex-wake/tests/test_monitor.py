@@ -1,4 +1,8 @@
 import io
+import select
+import signal
+import subprocess
+import sys
 
 import pytest
 
@@ -121,3 +125,22 @@ def test_cli_monitor_runs_the_probe_and_reports_through_its_exit_status(capsys):
         cli.main(["monitor", "--every", "10s"])  # a probe is required
     with pytest.raises(SystemExit):
         cli.main(["monitor", "--every", "1s", "--", "true"])  # and the limits are validated
+
+
+@pytest.mark.parametrize("sig,code", [(signal.SIGINT, 130), (signal.SIGTERM, 143)])
+def test_monitor_reports_a_signal_received_by_the_running_command(sig, code):
+    with subprocess.Popen(
+        [sys.executable, "-m", "codex_wake.cli", "monitor", "--every", "2s", "--", "true"],
+        stdout=subprocess.PIPE,
+        text=True,
+    ) as child:
+        try:
+            assert select.select([child.stdout], [], [], 5)[0]
+            assert child.stdout.readline().startswith("wake-event:")
+            child.send_signal(sig)
+            output, _ = child.communicate(timeout=5)
+            assert child.returncode == code
+            assert output.strip() == f"wake-end: reason={sig.name}"
+        finally:
+            if child.poll() is None:
+                child.kill()

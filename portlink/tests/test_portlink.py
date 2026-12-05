@@ -1,11 +1,12 @@
 import io
 import json
+import socket
 import subprocess
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from urllib.error import HTTPError
 from urllib.request import urlopen
 
@@ -53,6 +54,48 @@ def setup(tmp_path, monkeypatch):
     monkeypatch.setattr(backend, "hostname", lambda: "example.tailnet.ts.net")
     monkeypatch.setattr(backend, "backend_ready", lambda _: None)
     return core.Store(tmp_path / "state"), fake
+
+
+def test_doctor_checks_https_on_the_local_node_when_host_dns_fails(setup, monkeypatch, capsys):
+    store, _ = setup
+    item = store.open("3000", "demo")
+    node = {"Online": True, "DNSName": "example.tailnet.ts.net.", "TailscaleIPs": ["100.64.0.1"]}
+    status = {"BackendState": "Running", "Self": node}
+    monkeypatch.setattr(backend, "command", lambda *args: json.dumps(status))
+    monkeypatch.setattr(cli.socket, "getaddrinfo", Mock(side_effect=socket.gaierror("resolver failed")))
+    probe = Mock(return_value=200)
+    monkeypatch.setattr(backend, "probe", probe)
+
+    assert cli.doctor(store, "demo", True) == 1
+    checks = {row["check"]: row for row in json.loads(capsys.readouterr().out)}
+    assert not checks["Host DNS"]["ok"] and checks["HTTPS"]["ok"]
+    probe.assert_called_with(item.url, addresses=("100.64.0.1",))
+
+    node["DNSName"] = "different.tailnet.ts.net."
+    probe.reset_mock()
+    assert cli.doctor(store, "demo", True) == 1
+    checks = {row["check"]: row for row in json.loads(capsys.readouterr().out)}
+    assert not checks["HTTPS"]["ok"]
+    assert all(args[0] != item.url for args, _ in probe.call_args_list)
+
+
+def test_direct_https_probe_preserves_tls_identity_and_http_host(monkeypatch):
+    raw_socket = Mock()
+    dial = Mock(return_value=raw_socket)
+    context = Mock()
+    connection = Mock()
+    connection.getresponse.return_value.status = 200
+    factory = Mock(return_value=connection)
+    monkeypatch.setattr(backend.socket, "create_connection", dial)
+    monkeypatch.setattr(backend.ssl, "create_default_context", lambda: context)
+    monkeypatch.setattr(backend.http.client, "HTTPSConnection", factory)
+
+    assert backend.probe(link().url, addresses=("100.64.0.1",)) == 200
+    dial.assert_called_once_with(("100.64.0.1", 18000), timeout=5)
+    context.wrap_socket.assert_called_once_with(raw_socket, server_hostname="example.tailnet.ts.net")
+    factory.assert_called_once_with("example.tailnet.ts.net", 18000, timeout=5, context=context)
+    assert connection.sock is context.wrap_socket.return_value
+    connection.request.assert_called_once_with("HEAD", "/", headers={})
 
 
 def test_parallel_previews_allocate_separate_ports_and_close_only_the_named_link(setup):

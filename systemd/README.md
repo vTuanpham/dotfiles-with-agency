@@ -32,13 +32,21 @@ running; the Windows tracker task can wake it.
 | WSL `systemd` | `tailscaled`, plus the `tailscale serve` TCP forwards for the baton phone path | The forwards persist in Tailscale's own state |
 | User crontab | hourly Codex model-catalog refresh | Documented in `codex/.codex/model-catalogs/README.md`; check with `crontab -l` |
 | Windows Task Scheduler | `CodexResetTracker`: wakes WSL and starts the tracker at logon, unlock and wake | Created by the tracker's `windows-startup install --force`; runs `wsl.exe` through `conhost.exe --headless` so no console opens |
-| Windows Task Scheduler | `cua-driver-serve`: starts the cua-driver daemon at logon | Registered by cua-driver. Its PowerShell flashes a window; wrap it once with the command below, and again if an update re-registers the task |
+| Windows Task Scheduler | `cua-driver-serve`: starts the cua-driver daemon at logon | The [GUI launcher](../windows/hidden-run.js) starts the registered PowerShell action hidden and returns its exit code. Reapply after an update that restores the original action |
+
+From the repo root in Windows PowerShell, wrap the original CUA action:
 
 ```powershell
+$script = Join-Path $env:LOCALAPPDATA 'Programs\Cua\hidden-run.js'
+Copy-Item -LiteralPath .\windows\hidden-run.js -Destination $script
 $a = (Get-ScheduledTask -TaskName cua-driver-serve).Actions[0]
-if ($a.Execute -notmatch 'conhost') {
-  Set-ScheduledTask -TaskName cua-driver-serve -Action (New-ScheduledTaskAction `
-    -Execute 'C:\Windows\System32\conhost.exe' -Argument ('--headless ' + $a.Execute + ' ' + $a.Arguments))
+if ($a.Execute -match '(?:^|\\)powershell\.exe$' -and $a.Arguments -match '^(.*) -Command "(.+)"$') {
+  $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($Matches[2]))
+  $command = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe $($Matches[1]) -EncodedCommand $encoded"
+  $action = @{ Execute = "$env:SystemRoot\System32\wscript.exe"
+               Argument = '//B //NoLogo //E:JScript "{0}" "{1}"' -f $script, $command }
+  if ($a.WorkingDirectory) { $action.WorkingDirectory = $a.WorkingDirectory }
+  Set-ScheduledTask -TaskName cua-driver-serve -Action (New-ScheduledTaskAction @action)
 }
 ```
 

@@ -19,6 +19,14 @@ The CLI's own `~/.gemini/antigravity-cli/settings.json` (permission grants, trus
 tracked because it lists local project paths. See [Agent Bridge's root-access setup](../agent-bridge/README.md#restore-and-root-access)
 for its machine-local grants.
 
+## Remote Control
+
+Interactive Bash and Zsh sessions start `agy` with `--remote-control`,
+including when resuming a conversation. The link appears in the terminal and
+opens the same conversation on a browser signed in to your Google account.
+For a session already open, run `/remote-control`. Use `/remote-control off`
+to disconnect that session. [Antigravity Remote Control](https://antigravity.google/docs/remote-control?tab=cli#interactive-mode)
+
 ## Cache and thread reuse
 
 No fixed prompt-cache TTL is established here. Use the harness's actual usage

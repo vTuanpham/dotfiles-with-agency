@@ -11,6 +11,27 @@ alias d='docker'
 alias py='uv run python'
 alias pir='uv pip install -r requirements.txt'
 
+agy() {
+    local arg
+    if [ -t 0 ] && [ -t 1 ]; then
+        case ${1-} in
+            ''|-*)
+                for arg do
+                    case $arg in
+                        --) break ;;
+                        -p|-p=*|--print|--print=*|--prompt|--prompt=*|-h|--help|--version|--remote-control|--remote-control=*|--remote-agent|--remote-agent=*)
+                            command agy "$@"
+                            return
+                            ;;
+                    esac
+                done
+                set -- --remote-control "$@"
+                ;;
+        esac
+    fi
+    command agy "$@"
+}
+
 # A function keeps arguments on Ranger and changes directory only after success.
 unalias ranger 2>/dev/null || :
 ranger() {

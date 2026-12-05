@@ -22,11 +22,8 @@ ignore_files = [
     "*.min.css",
 ]
 
-[tee]
-enabled = true
-mode = "failures"
-max_files = 20
-max_file_size = 1048576
+[retriever]
+mode = "sqlite"
 
 [telemetry]
 enabled = true

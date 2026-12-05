@@ -1,9 +1,11 @@
 """Tailscale and systemd boundaries; previews own foreground sessions, never global config."""
 
 import http.client
+import ipaddress
 import re
 import shutil
 import socket
+import ssl
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -83,14 +85,30 @@ def serve():
     return decode_serve(loads(command("tailscale", "serve", "status", "--json")))
 
 
-def hostname():
+def local_node():
     raw = mapping(loads(command("tailscale", "status", "--json")), "Tailscale status")
-    if raw.get("BackendState") != "Running" or mapping(raw.get("Self"), "node").get("Online") is not True:
+    if (raw.get("BackendState") != "Running"
+            or (node := mapping(raw.get("Self"), "node")).get("Online") is not True):
         raise RuntimeError("Tailscale is offline; connect it before opening a preview")
-    value = text(raw["Self"].get("DNSName"), "Tailscale DNS name").removesuffix(".")
+    value = text(node.get("DNSName"), "Tailscale DNS name").removesuffix(".")
     if not re.fullmatch(r"[a-z0-9-]+\.[a-z0-9-]+\.ts\.net", value):
         raise ValueError("No supported Tailscale HTTPS name; check MagicDNS and HTTPS setup")
-    return value
+    return value, node
+
+
+def hostname():
+    return local_node()[0]
+
+
+def local_addresses(hostname):
+    name, node = local_node()
+    if hostname != name:
+        raise ValueError("Preview hostname differs from this Tailscale node")
+    values = node.get("TailscaleIPs")
+    if not isinstance(values, list) or not values:
+        raise ValueError("This Tailscale node has no addresses")
+    addresses = [ipaddress.ip_address(text(value, "Tailscale address")) for value in values]
+    return tuple(str(address) for address in sorted(addresses, key=lambda address: address.version))
 
 
 @dataclass(frozen=True)
@@ -173,11 +191,29 @@ def backend_ready(destination: Target):
             pass
 
 
-def probe(url, host=None):
+def probe(url, host=None, *, addresses=()):
     parsed = urlsplit(url)
-    connection = (http.client.HTTPSConnection if parsed.scheme == "https" else http.client.HTTPConnection)(
-        parsed.hostname, parsed.port, timeout=5)
+    if addresses and (parsed.scheme != "https" or not parsed.hostname):
+        raise ValueError("Direct address probes require an HTTPS hostname")
+    context = ssl.create_default_context() if addresses else None
+    connection = (http.client.HTTPSConnection(parsed.hostname, parsed.port, timeout=5, context=context)
+                  if parsed.scheme == "https"
+                  else http.client.HTTPConnection(parsed.hostname, parsed.port, timeout=5))
     try:
+        if context is not None:
+            for index, address in enumerate(addresses):
+                try:
+                    sock = socket.create_connection((address, parsed.port or 443), timeout=5)
+                except OSError:
+                    if index == len(addresses) - 1:
+                        raise
+                    continue
+                try:
+                    connection.sock = context.wrap_socket(sock, server_hostname=parsed.hostname)
+                except BaseException:
+                    sock.close()
+                    raise
+                break
         connection.request("HEAD", "/", headers={"Host": host} if host else {})
         status = connection.getresponse().status
         if status >= 500 and status != 501:

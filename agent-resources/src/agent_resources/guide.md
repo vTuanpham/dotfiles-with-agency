@@ -35,6 +35,13 @@ agent-resources list
 agent-resources list --json --owner claude:SESSION_ID
 ```
 
+In a native terminal, launch `agent-resources run` as the outer foreground
+command. Put output filters inside the admitted command, for example
+`agent-resources run --mem 2G -- rtk test -- uv run pytest`. An outer wrapper
+such as `rtk summary` can receive Ctrl+C while the admitted job continues in
+its own process group. If that happens, use `agent-resources list` and cancel
+the exact running request through the owning root.
+
 Claude Code can ask permission for a wrapped command even in auto mode. A chat
 reply does not answer its permission prompt. For recurring project commands, the
 user can select “Yes, and don't ask again” at that prompt; Claude stores the

@@ -4,9 +4,10 @@ Use the native collaboration tools exposed by this session. Their schema owns
 available models, effort, concurrency and context-fork behavior; do not copy
 Bridge model IDs or command flags into native calls.
 
-The official configuration can select subagent models/effort or inherit the
-parent. Where a full-history fork requires inherited model/effort, use a fresh,
-self-contained brief for an explicitly supported override.
+An omitted effort follows the selected model's native default when a spawn or
+`[agents]` selects a model. With neither a model nor effort configured, Codex
+inherits both from the parent. Where a full-history fork requires inheritance,
+use a fresh, self-contained brief for an explicitly supported override.
 Applicable user and harness restrictions still govern whether overrides are allowed.
 
 Use native messages/follow-ups to continue a related worker. An idle worker is

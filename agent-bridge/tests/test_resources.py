@@ -119,7 +119,7 @@ def test_cpu_controller_absence_is_visible(budgets):
     assert "throttled_usec=None" in report
 
 
-def test_watch_reports_oom_totals_and_increases_once(budgets, monkeypatch, tmp_path, capsys):
+def test_watch_reports_only_new_oom_kills(budgets, monkeypatch, tmp_path, capsys):
     _, job = budgets
     monkeypatch.setattr(watch, "JOBS", tmp_path / "absent")
     clock = iter([0, 11, 22, 33, 44])
@@ -131,8 +131,8 @@ def test_watch_reports_oom_totals_and_increases_once(budgets, monkeypatch, tmp_p
     monkeypatch.setattr(watch.time, "sleep", tick)
     watch.watch(["absent"])
     output = capsys.readouterr().out
-    assert output.count("WARNING: codex.slice oom_kill=14 (total recorded)") == 1
-    assert output.count("WARNING: codex.slice oom_kill=15 (increased)") == 1
+    assert "oom_kill=14" not in output
+    assert output.count("WARNING: codex.slice recorded 1 new OOM kill(s)") == 1
 
 
 @pytest.mark.parametrize("file,value", [("memory.max", "-1"), ("memory.current", "bad"),
