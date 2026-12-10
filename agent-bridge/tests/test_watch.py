@@ -8,6 +8,7 @@ import pytest
 
 from agent_bridge import status
 from agent_bridge import watch as watcher
+from agent_bridge.acknowledgements import acknowledge, displayed
 
 
 def test_timeout_gives_up_while_a_runner_is_alive(monkeypatch, tmp_path, capsys):
@@ -34,12 +35,12 @@ def test_compaction_completion_is_reported_without_waking_as_finished_work(monke
     monkeypatch.setattr(watcher.time, "monotonic", lambda: next(ticks, 3))
     monkeypatch.setattr(watcher.time, "sleep", lambda _: None)
 
-    assert watcher.watch(["owner"], until_event=True, timeout=1) is False
+    assert watcher.watch(["owner"], until_event=True, timeout=1, include_info=True) is False
 
     output = capsys.readouterr().out
     assert "worker: compaction completed" in output
     assert "compaction turn completed" not in output
-    assert "watch: wake events" not in output
+    assert "agent-bridge result" not in output
     assert "passed without a wake event" in output
 
 
@@ -72,8 +73,8 @@ def test_until_event_exits_after_urgent(monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(watcher.time, "sleep", tick)
     watcher.watch(["owner"], until_event=True)
     output = capsys.readouterr().out
-    assert "status: worker (Fix startup) running" in output
-    assert "worker (Fix startup): error | failed" in output
+    assert "status: worker (Fix startup) running" not in output
+    assert "owner/worker (Fix startup): error | failed → agent-bridge ack owner/worker" in output
     assert sleeps == 1
 
 
@@ -86,7 +87,7 @@ def test_resumed_job_gets_a_fresh_stall_clock(monkeypatch, tmp_path, capsys):
     times = iter([1000, 1001, 1002])
     monkeypatch.setattr(watcher.time, "time", lambda: next(times, 1002))
     monkeypatch.setattr(watcher.time, "sleep", lambda _: None)
-    watcher.watch(["owner"], until_event=True, stall_min=1)
+    watcher.watch(["owner"], stall_min=1)
     output = capsys.readouterr().out
     assert "status: worker running" in output
     assert "stalled?" not in output
@@ -119,7 +120,7 @@ def silent_busy_watch(monkeypatch, tmp_path, ticks, cpu, sockets):
     monkeypatch.setattr(watcher.time, "sleep", lambda _: None)
     monkeypatch.setattr(status, "tree_cpu", lambda pid: (cpu(), {1}))
     monkeypatch.setattr(status, "socket_bytes", lambda pids: sockets())
-    watcher.watch(["owner"], until_event=True, stall_min=1)
+    watcher.watch(["owner"], stall_min=1)
 
 
 @pytest.mark.parametrize("kind", ["cpu", "network"])
@@ -218,7 +219,7 @@ def test_root_wait_is_shown_without_a_stall_warning(monkeypatch, tmp_path, capsy
     times = iter([1000, 1100, 1101])
     monkeypatch.setattr(watcher.time, "time", lambda: next(times, 1101))
     monkeypatch.setattr(watcher.time, "sleep", lambda _: None)
-    watcher.watch(["owner"], until_event=True, stall_min=1)
+    watcher.watch(["owner"], stall_min=1)
     output = capsys.readouterr().out
     assert "status: worker waiting for root" in output
     assert "stalled?" not in output
@@ -266,8 +267,6 @@ def test_acknowledged_utf8_events_stay_read_and_new_jobs_are_picked_up(monkeypat
         stream.write('{"kind":"turn_completed","level":"urgent","text":"old → done"}\n')
     monkeypatch.setattr(watcher, "JOBS", root)
     monkeypatch.setattr(status, "running", lambda state: True)
-    from agent_bridge.acknowledgements import acknowledge, displayed
-
     displayed(job, (job / "live.jsonl").stat().st_size)
     acknowledge(job)
     late = root / "owner" / "late"
@@ -309,21 +308,32 @@ def test_truncated_log_restarts_from_byte_zero(monkeypatch, tmp_path, capsys):
     assert "worker: error | new" in capsys.readouterr().out
 
 
-def test_rearmed_watch_replays_all_unacknowledged_and_summarizes_each(monkeypatch, tmp_path, capsys):
+def test_rearmed_watch_keeps_unacknowledged_actions_and_omits_progress(monkeypatch, tmp_path, capsys):
     root, job = setup_job(tmp_path)
     other = root / "owner" / "second"
     other.mkdir()
     (other / "state.json").write_text("{}")
-    for target, kind in ((job, "turn_completed"), (other, "question")):
+    (other / "live.jsonl").write_text(
+        '{"kind":"question","inputId":"old","question":"Already answered"}\n'
+        '{"kind":"question_answered","inputId":"old"}\n'
+    )
+    for target, event in ((job, {"kind": "turn_completed"}),
+                          (other, {"kind": "question", "question": "Which input should I use?"})):
         with (target / "live.jsonl").open("a") as stream:
-            stream.write(json.dumps({"kind": kind, "at": "2026-10-25T00:00:00Z"}) + "\n")
+            stream.write(json.dumps({"kind": "message", "text": "Old progress"}) + "\n")
+            stream.write(json.dumps({**event, "at": "2026-10-25T00:00:00Z"}) + "\n")
     monkeypatch.setattr(watcher, "JOBS", root)
     monkeypatch.setattr(status, "running", lambda _: False)
     for index in range(2):
         watcher.watch(["owner"], until_event=True)
         output = capsys.readouterr().out
         assert ("results: owner/worker" in output) is (index == 0)
-        assert "owner/second question 2026-10-25T00:00:00Z [unacknowledged]" in output
+        assert output.count("owner/second: question | Which input should I use?") == 1
+        assert "agent-bridge ack owner/second" in output
+        assert "Old progress" not in output
+        assert "Already answered" not in output
+    acknowledge(other)
+    assert not status.Collector(root).collect().wake_events
 
 
 def test_launch_offset_cannot_hide_pending_events(monkeypatch, tmp_path, capsys):

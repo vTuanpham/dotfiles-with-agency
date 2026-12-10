@@ -112,10 +112,10 @@ native MCP tool, including after the model turn ends. Empty
 handled owners exit silently. After its first wake, it remains alive through
 scheduled unread reminders and group completions, even with no runners; this may
 outlast `--timeout`. Re-arm after an event if a job remains but no schedule is
-pending. Other roots still need to re-arm their watch for reminders. A short
-startup line confirms delivery is ready; the root needs no separate callback.
-Routine messages and slow/stall notices remain visible; `--include-info` also
-wakes for them. Group policies still apply with that flag; overdue unread
+pending. Other roots still need to re-arm their watch for reminders.
+Plain `watch` shows routine messages and slow/stall notices. `--until-event`
+shows actionable events and pointers to results. Add `--include-info` to see
+routine updates and wake for them. Group policies still apply with that flag. Unread
 reminders wake without it. Queue waits and retry status never wake the root.
 Re-arming cannot discard a completion. Printing is not acknowledgement:
 `agent-bridge result <owner>/<job>` acknowledges that job's completions for roots.

@@ -36,9 +36,16 @@ stay in the live config; future chats use the native browser tools directly.
 
 ## Orbit status line
 
-Orbit shows the active thread's activity, model, reasoning effort and directory. Its context and
-quota gauges show what's left. The five-hour and weekly gauges appear as Codex supplies those
-windows. Orbit uses the terminal theme and puts the gauges ahead of the directory for narrow screens.
+Orbit uses `○` for ready, `◌` for starting, `✦` for working, `◐` for thinking and `◇` for waiting.
+Its five-hour, weekly and context gauges show what remains. `↻5h` and `↻7d` are the reset countdowns
+when Codex supplies them. Orbit puts the crew marks and gauges ahead of the timers and directory
+so they stay visible longer on narrow terminals. Codex 0.175 and later displays the theme colors.
+
+Crew marks use [Agent Bridge status](../agent-bridge/src/agent_bridge/guide/status.md) for the
+displayed thread's bound workers. Each mark shows a count for input needed (`?`), stalled (`!`),
+running (`●`), retrying (`↻`), waiting (`⌁`) and results awaiting the root (`✓`). It updates about
+every ten seconds during activity and once a minute when idle. It appears when Bridge reports
+workers in one of those states.
 
 After `./install.sh --apply links`, register the provider on the machine running the app server.
 

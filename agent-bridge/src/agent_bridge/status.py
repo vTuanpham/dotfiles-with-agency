@@ -261,7 +261,8 @@ class Collector:
         self.host_at = None
         self.host = self.queue = None
 
-    def collect(self, owners=None, stall_min=SILENCE_SECONDS // 60, include_quotas=True, storage=False):
+    def collect(self, owners=None, stall_min=SILENCE_SECONDS // 60, include_quotas=True, storage=False, *,
+                root_session=None):
         now = time.time()
         self.observed_at = now
         errors, jobs, wake, recent, messages, direct_messages, retired_items = [], [], [], [], [], [], []
@@ -277,6 +278,20 @@ class Collector:
         caller = os.environ.get("AGENT_BRIDGE_JOB") if os.environ.get(core.WORKER_FLAG) else None
         if os.environ.get(core.WORKER_FLAG) and (not caller or len(caller.split("/")) != 2):
             raise RuntimeError("worker status requires AGENT_BRIDGE_JOB")
+        owner_paths = (
+            [path for path in self.root.iterdir() if path.is_dir() and not path.is_symlink()]
+            if self.root.is_dir() else []
+        )
+        bound_owners = set()
+        if root_session is not None:
+            backend, session = root_session
+            for owner_path in owner_paths:
+                try:
+                    binding = owner_binding.known(owner_binding.read(owner_path))
+                except (OSError, ValueError):
+                    continue
+                if binding == {"backend": backend, "session_id": session}:
+                    bound_owners.add(owner_path.name)
         state_paths = sorted(self.root.glob("*/*/state.json"))
         retained_jobs = {f"{p.parent.parent.name}/{p.parent.name}" for p in state_paths}
         for path in state_paths:
@@ -285,6 +300,8 @@ class Collector:
             if caller and job.parent.name != caller.split("/")[0]:
                 continue
             if owners and not any(o in (job.parent.name, identifier) for o in owners):
+                continue
+            if root_session is not None and job.parent.name not in bound_owners:
                 continue
             try:
                 states.append((job, read_job(job, self.root)))
@@ -511,8 +528,8 @@ class Collector:
             except (OSError, ValueError, TypeError, KeyError, RuntimeError, subprocess.SubprocessError):
                 errors.append(f"{identifier}: status unavailable")
                 unavailable_jobs.append(identifier)
-        # A root filtering its text view still needs to rule out other runners sharing a scope.
-        if owners and not caller and scope_jobs:
+        # A filtered view still needs to rule out other runners sharing a scope.
+        if (owners or root_session is not None) and not caller and scope_jobs:
             visible = {j.id for j in jobs}
             for path in state_paths:
                 identifier = f"{path.parent.parent.name}/{path.parent.name}"
@@ -575,11 +592,7 @@ class Collector:
             count = edges[key].count + 1 if key in edges else 1
             edges[key] = PeerEdge(f"{m.source}->{m.target}", m.source, m.target, count, m.at, m.kind)
         owner_rows = []
-        owner_names = (
-            {p.name for p in self.root.iterdir() if p.is_dir() and not p.is_symlink()}
-            if self.root.is_dir()
-            else set()
-        )
+        owner_names = {path.name for path in owner_paths} if root_session is None else bound_owners
         if caller:
             owner_names &= {caller.split("/")[0]}
         if owners:

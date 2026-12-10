@@ -9,6 +9,7 @@ from pathlib import Path
 
 from agent_models import reference
 from agent_resources import resources
+from agent_session.peer import address
 
 from . import (
     agy,
@@ -395,6 +396,8 @@ def main():
     )
     snapshot = sub.add_parser("status", help="versioned harness-neutral status snapshot")
     snapshot.add_argument("owner", nargs="*", help="optional owner or owner/job filters")
+    snapshot.add_argument("--root", type=address, metavar="HARNESS:SESSION_ID",
+                          help="only jobs currently bound to this exact root session")
     view = snapshot.add_mutually_exclusive_group()
     view.add_argument("--json", action="store_true", help="emit the version 1 JSON contract")
     view.add_argument("--messages", action="store_true",
@@ -582,7 +585,7 @@ def main():
     w.add_argument(
         "--until-event",
         action="store_true",
-        help="wake on completion/failure, questions, errors or explicit blocking/URGENT messages",
+        help="show actionable events and wake on completion, failure, questions or urgent messages",
     )
     w.add_argument("--include-info", action="store_true",
                    help="also wake on routine messages, slow/stall notices and other informational events")
@@ -714,8 +717,9 @@ def main():
             print(guide(a.topic if a.topic in {"status", "messages"} else "overview"))
             return
         if a.command == "status":
-            snapshot = status.Collector(JOBS).collect(a.owner, storage=a.storage,
-                                                    include_quotas=not a.no_quotas)
+            snapshot = status.Collector(JOBS).collect(
+                a.owner, storage=a.storage, include_quotas=not a.no_quotas, root_session=a.root,
+            )
             if a.json:
                 print(json.dumps(snapshot.to_dict(), allow_nan=False))
             else:

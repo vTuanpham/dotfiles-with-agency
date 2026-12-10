@@ -7,6 +7,10 @@ the packaged JSON Schema 2020-12 contract is `agent_bridge/status.schema.json`.
 by default; use `agent-bridge status --messages` to include them. JSON keeps its
 full peer data. Read JSON directly, never parse text views.
 
+`--root HARNESS:SESSION_ID` restricts observations to owner namespaces currently
+bound to that exact root. It composes with positional filters and returns no jobs
+for an unknown or unbound root. Use `--no-quotas` when the client has its own quota source.
+
 V1 evolves additively: existing fields retain their types, units and meanings.
 `schema_minor: 1` adds completion wake groups; `schema_minor: 2` adds bounded waits
 and in-flight tools; `schema_minor: 3` adds bounded direct-message previews. Older V1 readers ignore those fields and unfamiliar assessment states.

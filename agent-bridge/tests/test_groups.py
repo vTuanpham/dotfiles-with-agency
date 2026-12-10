@@ -140,7 +140,7 @@ def test_default_reminder_wakes_once_and_clears_on_ack(world, monkeypatch, capsy
     monkeypatch.setattr(watch.time, "sleep", lambda _: None)
     watch.watch(["owner"], until_event=True)
     output = capsys.readouterr().out
-    assert "completion_reminder" in output and "watch: wake events" in output
+    assert output.count("completion_reminder") == 1
     assert not collect(root).wake_events
     acknowledge(a)
     assert not collect(root).group_events and collect(root).unacknowledged_completions == 0
@@ -360,7 +360,7 @@ def test_codex_repeat_reminders_continue_until_acknowledged(world, monkeypatch, 
 
     assert watch.watch(["owner"], until_event=True) is True
     output = capsys.readouterr().out
-    assert output.count("completion_reminder") == 4
+    assert output.count("completion_reminder") == 2
     assert calls == ["event", "event", "event"]
     assert collect(root).unacknowledged_completions == 0
 

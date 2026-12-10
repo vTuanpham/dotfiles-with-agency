@@ -12,7 +12,7 @@ from agent_accounts.models import Quota, QuotaWindow
 from agent_accounts.readers import agy_quota
 from agent_resources import heavy
 
-from agent_bridge import cli, core, peers, status, status_model, status_render, watch
+from agent_bridge import cli, core, owner_binding, peers, status, status_model, status_render, watch
 from agent_bridge.acknowledgements import acknowledge, displayed, event_lines, urgent
 from agent_bridge.status_model import HeavyQueue, HeavyRequest, HostPressure
 
@@ -44,6 +44,27 @@ def job_at(root, name="owner/a", **state):
 
 def event(job, kind, **fields):
     core.append(job / "live.jsonl", {"at": NOW, "kind": kind, **fields})
+
+
+def test_status_root_filter_follows_handoff(world, monkeypatch, capsys):
+    bound = job_at(world, "bound/worker").parent
+    other = job_at(world, "other/worker").parent
+    job_at(world, "unbound/worker")
+    owner_binding.record(bound, {"backend": "codex", "session_id": "current"})
+    owner_binding.record(other, {"backend": "claude", "session_id": "current"})
+    monkeypatch.setattr(
+        sys, "argv", ["agent-bridge", "status", "--json", "--no-quotas", "--root", "codex:current"],
+    )
+
+    cli.main()
+    snapshot = json.loads(capsys.readouterr().out)
+    assert [job["id"] for job in snapshot["jobs"]] == ["bound/worker"]
+    assert [owner["id"] for owner in snapshot["owners"]] == ["bound"]
+
+    owner_binding.handoff(bound, {"backend": "codex", "session_id": "new"})
+    cli.main()
+    snapshot = json.loads(capsys.readouterr().out)
+    assert snapshot["jobs"] == snapshot["owners"] == []
 
 
 def test_native_question_stops_waking_after_answer_without_an_ack(world):
@@ -256,11 +277,12 @@ def test_peer_round_trip_graph_previews_counts_and_never_wakes(world, monkeypatc
     assert len(list((b / "steer").glob("*.md"))) == 2
     assert not snapshot.wake_events
     assert all(not urgent(raw, True) for _, raw in event_lines(a))
-    monkeypatch.setattr(watch.time, "sleep", lambda _: None)
+    sleeps = []
+    monkeypatch.setattr(watch.time, "sleep", sleeps.append)
     watch.watch(["owner"], until_event=True, include_info=True)
     text = capsys.readouterr().out
     assert "a → b: check the decoder" in text and "b → a: reviewed" in text
-    assert "watch: wake events" not in text
+    assert len(sleeps) == 4
     VALIDATE.validate(json.loads(json.dumps(snapshot.to_dict())))
 
 
@@ -582,7 +604,8 @@ def test_concurrent_atomic_states_partial_utf8_events_and_snapshot(world):
 
 
 def test_oom_deltas_are_on_the_job_only_with_unique_scope(world, monkeypatch, tmp_path):
-    job_at(world, runnerPid=12)
+    first_job = job_at(world, runnerPid=12)
+    owner_binding.record(first_job.parent, {"backend": "codex", "session_id": "current"})
     scope = tmp_path / "codex.slice/job.scope"
     scope.mkdir(parents=True)
     (scope / "memory.current").write_text("100")
@@ -597,12 +620,16 @@ def test_oom_deltas_are_on_the_job_only_with_unique_scope(world, monkeypatch, tm
     snapshot = collector.collect()
     assert snapshot.jobs[0].oom_kill_delta == 1
     assert snapshot.pressure.groups[-1].attributed_job == "owner/a"
-    job_at(world, "owner/b", runnerPid=13)
+    job_at(world, "other/b", runnerPid=13)
     shared = collector.collect()
     assert all(j.oom_kill_delta is None for j in shared.jobs)
-    assert shared.jobs[0].oom_kill == 3  # previously observed unique ownership stays recorded
-    assert shared.jobs[1].oom_kill is None
+    assert {j.id: j.oom_kill for j in shared.jobs} == {"owner/a": 3, "other/b": None}
     assert not any(g.attributed_job for g in shared.pressure.groups)
+    (scope / "memory.events").write_text("oom_kill 4\n")
+    filtered = collector.collect(root_session=("codex", "current"))
+    assert [j.id for j in filtered.jobs] == ["owner/a"]
+    assert filtered.jobs[0].oom_kill == 3 and filtered.jobs[0].oom_kill_delta is None
+    assert not any(g.attributed_job for g in filtered.pressure.groups)
 
 
 def test_renderer_parity_and_ack_semantics(world):

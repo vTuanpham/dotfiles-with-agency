@@ -34,7 +34,7 @@ def test_queue_and_retry_status_never_wake_even_with_info(kind):
 
 
 @pytest.mark.parametrize("include_info", [False, True])
-def test_routine_events_stay_visible_without_default_wake(monkeypatch, tmp_path, capsys, include_info):
+def test_until_event_routine_output_and_wakes_are_opt_in(monkeypatch, tmp_path, capsys, include_info):
     job = tmp_path / "owner/job"
     job.mkdir(parents=True)
     (job / "state.json").write_text("{}")
@@ -53,7 +53,9 @@ def test_routine_events_stay_visible_without_default_wake(monkeypatch, tmp_path,
     monkeypatch.setattr(watch.time, "sleep", tick)
     watch.watch(["owner"], until_event=True, include_info=include_info)
     out = capsys.readouterr().out
-    assert "progress" in out and "slow notice" in out
+    assert ("progress" in out) is include_info
+    assert ("slow notice" in out) is include_info
+    assert ("results: owner/job" in out) is (not include_info)
     assert len(ticks) == (0 if include_info else 1)
     assert [e["kind"] for _, e in pending(job)] == ([] if include_info else ["turn_completed"])
 
