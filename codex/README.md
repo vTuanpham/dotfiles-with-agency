@@ -36,16 +36,24 @@ stay in the live config; future chats use the native browser tools directly.
 
 ## Orbit status line
 
-Orbit uses `○` for ready, `◌` for starting, `✦` for working, `◐` for thinking and `◇` for waiting.
-Its five-hour, weekly and context gauges show what remains. `↻5h` and `↻7d` are the reset countdowns
-when Codex supplies them. Orbit puts the crew marks and gauges ahead of the timers and directory
-so they stay visible longer on narrow terminals. Codex 0.175 and later displays the theme colors.
+Orbit shows a moving mark (`◌`, `○`, `◜◝◞◟`, `◇`, `◐◓◑◒`) beside the model name, filled effort
+circles (`●`) through the selected level and hollow circles (`○`) for higher levels available for
+the model (or the level name when the model's scale is unavailable), and the workspace folder.
 
-Crew marks use [Agent Bridge status](../agent-bridge/src/agent_bridge/guide/status.md) for the
-displayed thread's bound workers. Each mark shows a count for input needed (`?`), stalled (`!`),
-running (`●`), retrying (`↻`), waiting (`⌁`) and results awaiting the root (`✓`). It updates about
-every ten seconds during activity and once a minute when idle. It appears when Bridge reports
-workers in one of those states.
+Active workers combine native Codex subagents from the local app server with the displayed thread's
+[Agent Bridge workers](../agent-bridge/src/agent_bridge/guide/status.md). Running workers use `◉`
+for native Codex, `◈` for Bridge Codex, `◆` for Claude, `✦` for Antigravity and `○` for OpenCode,
+showing up to six running marks and `+N` for the rest. Urgent states (`?N` for input, `!N` for
+stalled) appear as warning and danger badges.
+
+Next, Orbit shows remaining context (`🧠`) with a hairline gauge (`━━╸─`) and a sparkline
+as context changes across minute samples, followed by live Codex quota and cached Claude,
+Antigravity and OpenCode quota from [the same account snapshot as Wake](../agent-accounts/README.md)
+using matching harness colors. Bold aliases mark an active cached account, `~` means stale or
+unknown freshness, `?` means an unavailable reading, and `↻` marks a live reset countdown. Orbit
+reads the cache once per minute without refreshing accounts. Full-screen Codex wraps the footer and
+gives additional windows and accounts their own row. Inline mode shows the first row.
+The colored layout uses Codex 0.175 or later.
 
 After `./install.sh --apply links`, register the provider on the machine running the app server.
 
