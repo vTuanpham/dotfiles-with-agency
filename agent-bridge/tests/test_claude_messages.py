@@ -124,6 +124,7 @@ def test_live_discovery_ignores_reused_pid_and_verifies_private_peer_key(monkeyp
             "procStart": "reused",
             "pidDomain": "fixture",
             "sessionId": "recipient",
+            "cwd": "/project/claude",
             "peerProtocol": 1,
             "messagingSocketPath": str(sock),
         }
@@ -140,6 +141,7 @@ def test_live_discovery_ignores_reused_pid_and_verifies_private_peer_key(monkeyp
             },
         )
         assert claude_messages.target("recipient")[0] == row
+        assert claude_messages.sessions()[0]["cwd"] == "/project/claude"
         row["peerProtocol"] = 999
         core.atomic_save(registry / f"{pid}.json", row)
         with pytest.raises(RuntimeError, match="Unsupported"):

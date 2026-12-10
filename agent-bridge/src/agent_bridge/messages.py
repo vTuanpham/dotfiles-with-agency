@@ -3,7 +3,7 @@
 import json
 import os
 import uuid
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 from agent_session.peer import address, envelope
 from codex_wake.client import MAX_MESSAGE, Wake, connection
@@ -17,6 +17,14 @@ def identity():
     if current is None:
         raise ValueError("Native sender identity unavailable; run inside the originating agent session")
     return current["backend"] + ":" + current["session_id"]
+
+
+def session_cwd(value):
+    if (isinstance(value, str) and 0 < len(value) <= 4096
+            and not any(ord(char) < 32 or ord(char) == 127 for char in value)
+            and (value.startswith("/") or PureWindowsPath(value).is_absolute())):
+        return value
+    return None
 
 
 def native_result(result):
@@ -70,7 +78,8 @@ def loaded_codex_sessions():
                     or (title is not None and not isinstance(title, str))):
                 raise RuntimeError("Invalid Codex loaded-thread metadata")
             if status["type"] in ("active", "idle"):
-                rows.append({"address": target, "title": title, "status": status["type"]})
+                rows.append({"address": target, "title": title, "status": status["type"],
+                             "cwd": session_cwd(row.get("cwd"))})
     return {"version": 1, "sessions": rows, "truncated": cursor is not None or len(identifiers) > 50,
             "unavailable_sources": unavailable}
 
@@ -93,26 +102,44 @@ def codex_sessions():
                 },
             )
         )
-    if (
-        data.get("schemaVersion") != 4
-        or not isinstance(data.get("threads"), list)
-        or not isinstance(data.get("pinnedThreads"), list)
-        or type(data.get("truncated")) is not bool
-        or not isinstance(data.get("unavailableHosts"), list)
-        or not isinstance(data.get("unavailableSources"), list)
-    ):
-        raise RuntimeError("Unsupported native task inventory")
-    rows = []
-    for row in [*data.get("pinnedThreads", []), *data["threads"]]:
-        if not isinstance(row, dict) or row.get("kind") != "codex":
-            continue
-        target = "codex:" + row["id"] if isinstance(row.get("id"), str) else ""
-        address(target)
-        rows.append({"address": target, "title": row.get("title"), "status": row.get("status")})
+        if (
+            data.get("schemaVersion") not in (4, 5)
+            or not isinstance(data.get("threads"), list)
+            or not isinstance(data.get("pinnedThreads"), list)
+            or not isinstance(data.get("unavailableHosts"), list)
+            or not isinstance(data.get("unavailableSources"), list)
+        ):
+            raise RuntimeError("Unsupported native task inventory")
+        truncated = data.get("truncated", len(data["threads"]) >= 50 if data["schemaVersion"] == 5 else None)
+        if type(truncated) is not bool:
+            raise RuntimeError("Invalid native task inventory completion state")
+        rows = []
+        missing = {}
+        for row in [*data["pinnedThreads"], *data["threads"]]:
+            if not isinstance(row, dict) or row.get("kind") != "codex":
+                continue
+            target = "codex:" + row["id"] if isinstance(row.get("id"), str) else ""
+            address(target)
+            entry = {"address": target, "title": row.get("title"), "status": row.get("status"),
+                     "cwd": session_cwd(row.get("cwd"))}
+            if entry["cwd"] is None:
+                missing.setdefault(row["id"], []).append(entry)
+            rows.append(entry)
+        if missing:
+            # The task inventory can omit directories on a full page.
+            try:
+                page = call("thread/list", {"limit": 100}).get("data")
+            except (OSError, ValueError, RuntimeError):
+                page = None
+            if isinstance(page, list):
+                for row in page:
+                    if isinstance(row, dict) and isinstance(row.get("id"), str):
+                        for entry in missing.get(row["id"], ()):
+                            entry["cwd"] = session_cwd(row.get("cwd"))
     return {
         "version": 1,
         "sessions": rows,
-        "truncated": data["truncated"],
+        "truncated": truncated,
         "unavailable_hosts": data.get("unavailableHosts"),
         "unavailable_sources": data.get("unavailableSources"),
     }

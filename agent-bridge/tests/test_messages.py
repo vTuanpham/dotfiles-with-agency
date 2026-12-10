@@ -102,20 +102,24 @@ def test_uncertain_delivery_not_retried_or_sent_as_chat(native, monkeypatch):
     assert native == [("check", "sender"), "attempt"]
 
 
-def test_discovery_preserves_incomplete_native_inventory(monkeypatch):
+@pytest.mark.parametrize("schema", [4, 5])
+def test_discovery_preserves_incomplete_native_inventory(monkeypatch, schema):
     requests = []
 
     @contextmanager
     def connection(home):
         def call(method, params):
             requests.append((method, params))
+            if method == "thread/list":
+                assert params == {"limit": 100}
+                return {"data": [{"id": "other-root", "cwd": "C:/projects/task"}]}
             return {
                 "content": [
                     {
                         "type": "text",
                         "text": json.dumps(
                             {
-                                "schemaVersion": 4,
+                                "schemaVersion": schema,
                                 "pinnedThreads": [],
                                 "threads": [
                                     {
@@ -123,9 +127,10 @@ def test_discovery_preserves_incomplete_native_inventory(monkeypatch):
                                         "kind": "codex",
                                         "title": "untrusted title",
                                         "status": "idle",
+                                        "cwd": "C:/projects/task" if schema == 4 else None,
                                     }
                                 ],
-                                "truncated": True,
+                                **({"truncated": True} if schema == 4 else {}),
                                 "unavailableHosts": ["offline"],
                                 "unavailableSources": [],
                             }
@@ -138,9 +143,10 @@ def test_discovery_preserves_incomplete_native_inventory(monkeypatch):
 
     monkeypatch.setattr(messages, "connection", connection)
     data = messages.codex_sessions()
-    assert data["truncated"] is True
+    assert data["truncated"] is (schema == 4)
     assert data["unavailable_hosts"] == ["offline"]
     assert data["sessions"][0]["address"] == "codex:other-root"
+    assert data["sessions"][0]["cwd"] == "C:/projects/task"
     assert requests[0][1]["threadId"] == "sender"
     assert requests[0][1]["tool"] == "list_threads"
 
@@ -165,6 +171,7 @@ def test_foreign_root_lists_live_codex_roots_via_read_only_native_inventory(monk
             assert method == "thread/read" and params["includeTurns"] is False
             identifier = params["threadId"]
             return {"thread": {"id": identifier, "sessionId": identifier, "name": "Native title",
+                               "cwd": "/project/codex",
                                "parentThreadId": "root" if identifier == "child" else None,
                                "status": {"type": "notLoaded" if identifier == "unloaded" else "active"}}}
 
@@ -173,7 +180,8 @@ def test_foreign_root_lists_live_codex_roots_via_read_only_native_inventory(monk
     monkeypatch.setattr(messages, "connection", connection)
     assert messages.sessions() == {
         "version": 1, "truncated": True, "unavailable_sources": [],
-        "sessions": [{"address": "codex:root", "title": "Native title", "status": "active"}],
+        "sessions": [{"address": "codex:root", "title": "Native title", "status": "active",
+                      "cwd": "/project/codex"}],
     }
 
 

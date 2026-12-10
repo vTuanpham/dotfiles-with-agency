@@ -73,6 +73,9 @@ def test_peer_socket_wakes_only_the_already_loaded_agy_root(tmp_path):
 
             pool.call(selected, "snapshot", None, None)
             assert request("list")["sessions"] == [{"address": recipient, "status": "idle"}]
+            assert request("list", include_cwd=True)["sessions"] == [
+                {"address": recipient, "status": "idle", "cwd": pool.live_roots("agy")[0].session.cwd}
+            ]
             result = request("send", **message)
             assert result == {"version": 1, "id": message["id"], "recipient": recipient, "status": "sent"}
             assert request("send", **message) == result

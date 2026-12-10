@@ -8,7 +8,13 @@ from datetime import datetime
 from agent_accounts import providers
 from agent_resources import resources
 
-from .acknowledgements import INFORMATIONAL_ONLY_KINDS, compact_completion, event_lines, urgent
+from .acknowledgements import (
+    INFORMATIONAL_ONLY_KINDS,
+    RUNNER_BOUNDARIES,
+    compact_completion,
+    event_lines,
+    urgent,
+)
 from .core import command_env, load_state, tree_size
 from .status_model import MESSAGE_PREVIEW_LIMIT, Event, TidyItem
 
@@ -50,6 +56,7 @@ class EventLog:
             "source",
             "target",
             "file",
+            "inputId",
             "requestId",
             "size",
             "preview",
@@ -78,7 +85,7 @@ class EventLog:
                         raise ValueError("invalid tool identity")
                 if raw.get("purpose") is not None and raw["purpose"] != "compact":
                     raise ValueError("invalid turn purpose")
-                for key in ("file", "requestId"):
+                for key in ("file", "inputId", "requestId"):
                     if raw.get(key) is not None and (
                         type(raw[key]) is not str or len(raw[key]) > 512
                     ):
@@ -196,26 +203,45 @@ def read_job(job, root):
     return state
 
 
-def unanswered(job, evs):
+def pending_input_ids(evs):
+    pending, closed = set(), set()
+    for event in reversed(evs):
+        kind = event["kind"]
+        if kind in RUNNER_BOUNDARIES:
+            break
+        identifier = event.get("inputId")
+        if not isinstance(identifier, str):
+            continue
+        if kind == "question_answered":
+            closed.add(identifier)
+        elif kind == "question" and identifier not in closed:
+            pending.add(identifier)
+    return pending
+
+
+def unanswered(job, evs, pending_native=None):
+    if pending_native is None:
+        pending_native = len(pending_input_ids(evs))
     turns = [i for i, e in enumerate(evs)
              if e.get("kind") == "turn_completed" and e.get("purpose") != "compact"]
     start, end = (turns[-2] if len(turns) > 1 else -1), (turns[-1] if turns else len(evs) - 1)
-    if list((job / "steer").glob("[0-9]*.md")):
-        return 0
+    if any((job / "steer").glob("[0-9]*.md")):
+        return pending_native
     blocking = [
         i
         for i in range(start + 1, end + 1)
         if evs[i].get("kind") in ("message", "question") and urgent(evs[i])
+        and "inputId" not in evs[i]
     ]
     if blocking and any(e.get("kind") == "stopped" for e in evs[blocking[-1] + 1 :]):
-        return 0
+        return pending_native
     last = max(
         (i for i, e in enumerate(evs) if e.get("kind") in (
             "steer_sent", "root_steer", "question_answered"
-        )),
+        ) and "inputId" not in e),
         default=-1,
     )
-    return sum(i > last for i in blocking)
+    return pending_native + sum(i > last for i in blocking)
 
 
 def quotas(now, errors):

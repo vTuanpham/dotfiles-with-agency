@@ -86,6 +86,64 @@ def test_resume_continues_same_thread_or_delivers_queued_steer(job, monkeypatch,
     assert delivered == (["queued instruction"] if queued else [])
 
 
+def test_start_saves_pass_env_names_and_resume_uses_current_values(job, monkeypatch, tmp_path):
+    (job / "state.json").unlink()
+    (job / "prompt.md").write_text("start fixture")
+    monkeypatch.setattr(cli.codex, "active_account", lambda: "")
+    monkeypatch.setattr(cli.login, "current", lambda _: None)
+    monkeypatch.delenv(core.DENY_ENV, raising=False)
+    monkeypatch.setenv(core.PASS_ENV, "FIXTURE_API_KEY")
+    monkeypatch.setenv("FIXTURE_API_KEY", "original-fixture-value")
+    observed = []
+
+    def launch(job, state, path, prompt, resume=False):
+        observed.append(core.worker_env(job, state=state).get("FIXTURE_API_KEY"))
+        deliver(job, state, path, prompt, resume)
+
+    monkeypatch.setattr(cli.codex, "run", launch)
+    monkeypatch.setattr(sys, "argv", ["agent-bridge", "start", "owner/job", "--backend", "codex",
+                                     "--title", "Fixture", "--cwd", str(tmp_path), "--sandbox", "read-only"])
+    cli.main()
+    assert core.load_state(job)["passEnv"] == "FIXTURE_API_KEY"
+    assert "original-fixture-value" not in (job / "state.json").read_text()
+
+    monkeypatch.delenv(core.PASS_ENV)
+    monkeypatch.setenv("FIXTURE_API_KEY", "rotated-fixture-value")
+    monkeypatch.setattr(sys, "argv", ["agent-bridge", "resume", "owner/job"])
+    cli.main()
+
+    monkeypatch.setenv(core.DENY_ENV, "FIXTURE_API_KEY")
+    cli.main()
+    assert core.load_state(job)["passEnv"] == "FIXTURE_API_KEY"
+    monkeypatch.delenv(core.DENY_ENV)
+    monkeypatch.setenv(core.PASS_ENV, "")
+    cli.main()
+    assert "passEnv" not in core.load_state(job)
+    assert observed == ["original-fixture-value", "rotated-fixture-value", None, None]
+
+
+@pytest.mark.parametrize("command", ["resume", "steer", "compact"])
+def test_missing_saved_env_stops_launch_without_changing_queue(job, monkeypatch, capsys, command):
+    core.save(job / "state.json", {**core.load_state(job), "passEnv": "FIXTURE_API_KEY"})
+    monkeypatch.delenv(core.PASS_ENV, raising=False)
+    monkeypatch.delenv(core.DENY_ENV, raising=False)
+    monkeypatch.delenv("FIXTURE_API_KEY", raising=False)
+    monkeypatch.setattr(cli.login, "current", lambda _: None)
+    queued = core.make_steer(job, "already queued")
+    args = ["agent-bridge", command, "owner/job"]
+    if command == "steer":
+        args.append("new message")
+    monkeypatch.setattr(sys, "argv", args)
+
+    with pytest.raises(SystemExit) as error:
+        cli.main()
+
+    assert error.value.code == 1
+    assert "missing worker environment variables: FIXTURE_API_KEY" in capsys.readouterr().err
+    assert list((job / "steer").glob("*.md")) == [queued]
+    assert queued.read_text() == "already queued\n"
+
+
 @pytest.mark.parametrize("args,timeout,text", [
     (("owner/job", "--watch", "after flag"), 1800, "after flag"),
     (("owner/job", "--watch", "20", "after timeout"), 20, "after timeout"),
@@ -120,8 +178,17 @@ def test_invalid_watch_with_existing_text_errors_helpfully(job, monkeypatch, cap
     ("agy", "conversationId"), ("opencode", "sessionId"),
 ])
 def test_idle_steer_resumes_detached_and_delivers(job, monkeypatch, capfd, backend, key):
-    core.save(job / "state.json", {"backend": backend, key: "original", "activeTurnId": None})
-    monkeypatch.setattr(cli.BACKENDS[backend], "run", deliver)
+    core.save(job / "state.json", {"backend": backend, key: "original", "activeTurnId": None,
+                                  "passEnv": "FIXTURE_API_KEY"})
+    monkeypatch.delenv(core.PASS_ENV, raising=False)
+    monkeypatch.delenv(core.DENY_ENV, raising=False)
+    monkeypatch.setenv("FIXTURE_API_KEY", "fixture")
+
+    def launch(job, state, path, prompt, resume=False):
+        assert core.worker_env(job, state=state)["FIXTURE_API_KEY"] == "fixture"
+        deliver(job, state, path, prompt, resume)
+
+    monkeypatch.setattr(cli.BACKENDS[backend], "run", launch)
     steer()
     wait_idle(job)
     output = capfd.readouterr()

@@ -44,20 +44,24 @@ class Handler(StreamRequestHandler):
             pass
 
     def route(self, data):
-        fields(data, ("version", "operation"), ("id", "sender", "recipient", "text"))
+        fields(data, ("version", "operation"), ("id", "sender", "recipient", "text", "include_cwd"))
         if type(data["version"]) is not int or data["version"] != INBOX_VERSION:
             raise ValueError("Unsupported Inbox peer request")
         operation = data["operation"]
         runtimes = self.server.runtimes.live_roots("agy")
         if operation == "list":
-            fields(data, ("version", "operation"))
+            fields(data, ("version", "operation"), ("include_cwd",))
+            include_cwd = data.get("include_cwd", False)
+            if type(include_cwd) is not bool:
+                raise ValueError("Invalid Inbox peer list options")
             rows = {}
             for runtime in runtimes:
                 name = "agy:" + runtime.target.session_id
-                rows[name] = None if name in rows else ("active" if runtime.busy else "idle")
-            return {"sessions": [
-                {"address": name, "status": status} for name, status in rows.items() if status
-            ]}
+                row = {"address": name, "status": "active" if runtime.busy else "idle"}
+                if include_cwd:
+                    row["cwd"] = runtime.session.cwd if runtime.session else None
+                rows[name] = None if name in rows else row
+            return {"sessions": [row for row in rows.values() if row is not None]}
         if operation != "send":
             raise ValueError("Unknown Inbox peer operation")
         fields(data, ("version", "operation", "id", "sender", "recipient", "text"))

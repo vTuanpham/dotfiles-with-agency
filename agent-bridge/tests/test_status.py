@@ -46,6 +46,18 @@ def event(job, kind, **fields):
     core.append(job / "live.jsonl", {"at": NOW, "kind": kind, **fields})
 
 
+def test_native_question_stops_waking_after_answer_without_an_ack(world):
+    job = job_at(world, runnerPid=12)
+    collector = status.Collector()
+    event(job, "question", inputId="form", question="Pick one.")
+    assert [item.kind for item in collector.collect().wake_events] == ["question"]
+
+    event(job, "question_answered", inputId="form")
+    snapshot = collector.collect()
+    assert not snapshot.wake_events
+    assert any(item.kind == "question" for item in snapshot.events)
+
+
 @pytest.mark.parametrize("backend", ["codex", "claude", "agy", "opencode"])
 def test_status_prefers_native_reported_effort_without_changing_request(world, backend):
     job = job_at(world, backend=backend, model=None, resolvedModel="native-model",

@@ -8,6 +8,7 @@ from .core import URGENT_KINDS, save
 
 INFORMATIONAL_ONLY_KINDS = {"long_command", "overdue_wait", "compacted", "compact_noop",
                             "model_switch_pending", "model_switch_ready"}
+RUNNER_BOUNDARIES = {"runner_started", "runner_exit"}
 
 
 def compact_completion(event):
@@ -102,8 +103,21 @@ def event_lines(job, offset=0):
 
 def pending(job, include_info=False):
     cursor = cursor_for(job, read_owner(job.parent))
-    return [(end, event) for end, event in event_lines(job, cursor["through"])
-            if urgent(event, include_info)
+    events, inputs = [], set()
+    for end, event in event_lines(job, cursor["through"]):
+        identifier = event.get("inputId")
+        if event["kind"] in RUNNER_BOUNDARIES:
+            inputs.clear()
+        elif isinstance(identifier, str):
+            if event["kind"] == "question":
+                inputs.add(identifier)
+            elif event["kind"] == "question_answered":
+                inputs.discard(identifier)
+        if urgent(event, include_info):
+            events.append((end, event))
+    return [(end, event) for end, event in events
+            if not (event["kind"] == "question" and isinstance(event.get("inputId"), str)
+                    and event["inputId"] not in inputs)
             and not (event.get("kind") == "turn_completed" and end <= cursor["completed"])]
 
 

@@ -6,7 +6,7 @@ import time
 from collections import deque
 from pathlib import Path
 
-from . import agy, quota_pressure
+from . import agy, quota_pressure, worker_input
 from .codex import Rpc as CodexRpc
 from .core import (
     MESSAGING_RULE,
@@ -111,6 +111,16 @@ def reject(rpc, event, job):
         rpc.send({"id": event["id"], "error": {"code": -32601, "message": "Method not supported"}})
 
 
+def read_approval(state, params):
+    # ACP's allow_once says nothing about sandbox scope. AGY can bypass its deny rules after approval.
+    if state.get("deny") or (params.get("toolCall") or {}).get("kind") != "read":
+        return None
+    choices = [option["optionId"] for option in params.get("options") or []
+               if isinstance(option, dict) and option.get("kind") == "allow_once"
+               and isinstance(option.get("optionId"), str) and option["optionId"]]
+    return choices[0] if len(choices) == 1 else None
+
+
 def flush_message(job, texts):
     message = "".join(texts).strip()
     texts.clear()
@@ -202,6 +212,7 @@ def run(job, state, path, prompt, resume=False, compact=False):
         rpc.close()
         raise
     reason, turns_done, permission_denied = "normal", 0, False
+    inputs = worker_input.Requests(job)
     session = None
     pending, texts, echo, awaiting_echo = {}, [], "", {}
     queue_dir = job / "steer"
@@ -209,6 +220,7 @@ def run(job, state, path, prompt, resume=False, compact=False):
     try:
         init = rpc.call("initialize", {"protocolVersion": 1, "clientCapabilities": {
             "fs": {"readTextFile": False, "writeTextFile": False}, "terminal": False,
+            "elicitation": {"form": {}},
         }})
         if init.get("protocolVersion") != 1:
             raise RuntimeError("AGY ACP protocol version is unsupported")
@@ -248,6 +260,16 @@ def run(job, state, path, prompt, resume=False, compact=False):
                 (queue_dir / filename).with_suffix(".queue").unlink(missing_ok=True)
             log(job, "prompt_accepted", turnId=identifier)
 
+        def reply_permission(event, action, option=None):
+            nonlocal permission_denied
+            if action == "once":
+                rpc.send({"id": event["id"], "result": {"outcome": {
+                    "outcome": "selected", "optionId": option,
+                }}})
+            else:
+                reject(rpc, event, job)
+                permission_denied = True
+
         if (job / "stop").exists():
             (job / "stop").unlink()
             log(job, "stopped")
@@ -267,6 +289,7 @@ def run(job, state, path, prompt, resume=False, compact=False):
                 if pending:
                     cancelling = True
                     rpc.send({"method": "session/cancel", "params": {"sessionId": session}})
+                    inputs.clear()
                     log(job, "interrupt_sent")
             if not state.get("inflight") and not cancelling:
                 with steer_lock(job):
@@ -286,16 +309,44 @@ def run(job, state, path, prompt, resume=False, compact=False):
             quota_pressure.sample_agy(job, state, monitor)
             event = rpc.events.popleft() if rpc.events else rpc.read(POLL)
             if event is None:
+                inputs.poll()
                 continue
             if event.get("eof"):
                 raise RuntimeError("AGY ACP disconnected; pending delivery may be uncertain")
             if "method" in event and "id" in event:
-                request_session = (event.get("params") or {}).get("sessionId")
+                params = event.get("params") or {}
+                request_session = params.get("sessionId")
                 if request_session is not None and request_session != session:
                     raise ValueError("AGY ACP request belongs to another session")
-                reject(rpc, event, job)
-                if event.get("method") == "session/request_permission":
-                    permission_denied = True
+                method = event["method"]
+                if (method == "session/request_permission" and request_session == session
+                        and (option := read_approval(state, params)) is not None):
+                    tool = params.get("toolCall") or {}
+                    details = {key: tool[key] for key in ("title", "kind", "locations", "rawInput")
+                               if key in tool}
+                    inputs.add(event["id"], "permission", details, ["once", "reject"],
+                               lambda action, answer, request=event, choice=option:
+                               reply_permission(request, action, choice))
+                elif (method in {"session/request_elicitation", "elicitation/create"}
+                      and request_session == session):
+                    if method == "session/request_elicitation":
+                        params = {"mode": "form", **params}
+                    if params.get("mode") == "form":
+                        worker_input.elicitation(
+                            inputs, event["id"], params,
+                            lambda result, identifier=event["id"]:
+                            rpc.send({"id": identifier, "result": result}),
+                        )
+                    else:
+                        rpc.send({"id": event["id"], "error": {
+                            "code": -32602, "message": "Unsupported input mode",
+                        }})
+                elif method == "session/request_permission":
+                    reply_permission(event, "reject")
+                else:
+                    reject(rpc, event, job)
+            elif event.get("method") == "$/cancel_request":
+                inputs.cancel((event.get("params") or {}).get("requestId"))
             elif event.get("method") == "session/update":
                 params = event.get("params") or {}
                 if params.get("sessionId") != session:
@@ -335,6 +386,8 @@ def run(job, state, path, prompt, resume=False, compact=False):
             elif event.get("id") in pending:
                 identifier = event["id"]
                 filename = pending.pop(identifier)
+                if not pending:
+                    inputs.clear()
                 if identifier == next(iter(awaiting_echo), None):
                     echo = ""
                 awaiting = awaiting_echo.pop(identifier, None) is not None
@@ -362,11 +415,13 @@ def run(job, state, path, prompt, resume=False, compact=False):
                 if filename and (state.get("inflight") or {}).get("file") == filename:
                     raise RuntimeError(f"AGY ended the prompt ({stop}) before confirming steer delivery; "
                                        "inspect the native session")
+            inputs.poll()
     except Exception as error:
         reason = "error"
         log(job, "error", message=str(error))
         raise
     finally:
+        inputs.clear()
         state["activeTurnId"] = None
         try:
             rpc.close()

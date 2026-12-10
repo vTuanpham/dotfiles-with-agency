@@ -50,7 +50,11 @@ def request(operation, **data):
 
 
 def sessions():
-    reply = request("list")
+    from .messages import session_cwd
+
+    reply = request("list", include_cwd=True)
+    if reply is not None and reply.get("status") == "invalid":
+        reply = request("list")
     if reply is None:
         return []
     rows = reply.get("sessions")
@@ -58,11 +62,12 @@ def sessions():
         raise ValueError("Invalid Inbox peer inventory")
     seen = set()
     for row in rows:
-        if (type(row) is not dict or set(row) != {"address", "status"}
+        if (type(row) is not dict or set(row) - {"cwd"} != {"address", "status"}
                 or address(row["address"])[0] != "agy" or row["status"] not in ("idle", "active")
                 or row["address"] in seen):
             raise ValueError("Invalid Inbox peer session")
         seen.add(row["address"])
+        row["cwd"] = session_cwd(row.get("cwd"))
         row["transport"] = "agy-inbox-acp"
     return rows
 

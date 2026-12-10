@@ -12,7 +12,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 from .message_store import read
-from .messages import envelope
+from .messages import envelope, session_cwd
 
 
 def config():
@@ -46,7 +46,8 @@ def live():
 
 def sessions():
     return [
-        {"address": "claude:" + row["sessionId"], "title": row.get("name"), "status": row.get("status")}
+        {"address": "claude:" + row["sessionId"], "title": row.get("name"), "status": row.get("status"),
+         "cwd": session_cwd(row.get("cwd"))}
         for row in live()
         if isinstance(row.get("sessionId"), str)
     ]

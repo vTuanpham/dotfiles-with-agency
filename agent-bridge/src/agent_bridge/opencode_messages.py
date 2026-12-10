@@ -8,7 +8,9 @@ from pathlib import Path
 from urllib.parse import quote, urlsplit
 
 from .message_store import read
-from .messages import envelope
+from .messages import envelope, session_cwd
+
+SERVICE_VERSIONS = ("2.2.6", "2.5.1")
 
 
 class Connection:
@@ -29,12 +31,12 @@ class Connection:
             or not parsed.port
             or type(data.get("pid")) is not int
             or data["pid"] <= 0
-            or data.get("version") != "2.2.6"
+            or data.get("version") not in SERVICE_VERSIONS
             or not isinstance(data.get("password"), str)
             or not data["password"]
             or len(data["password"]) > 1024
         ):
-            raise ValueError("Unsupported private OpenCode service; expected local v2.2.6")
+            raise ValueError("Unsupported local OpenCode service binding")
         self.port = parsed.port
         self.headers = {
             "Authorization": "Basic " + base64.b64encode(("opencode:" + data["password"]).encode()).decode(),
@@ -121,9 +123,23 @@ def sessions():
     if not isinstance(data, dict):
         raise RuntimeError("Invalid OpenCode active session inventory")
     rows = []
+    metadata_available = True
     for session, value in data.items():
-        session_path(session)
+        path = session_path(session)
         if not isinstance(value, dict) or value.get("type") != "running":
             raise RuntimeError("Unsupported OpenCode active session state")
-        rows.append({"address": "opencode:" + session, "status": "active"})
+        cwd = None
+        if metadata_available:
+            try:
+                info = api.call("GET", path).get("data")
+            except (OSError, http.client.HTTPException):
+                metadata_available = False
+            except (ValueError, RuntimeError):
+                pass  # A session can disappear between inventory and metadata reads.
+            else:
+                if isinstance(info, dict) and info.get("id") == session:
+                    location = info.get("location")
+                    if isinstance(location, dict):
+                        cwd = session_cwd(location.get("directory"))
+        rows.append({"address": "opencode:" + session, "status": "active", "cwd": cwd})
     return rows

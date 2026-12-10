@@ -259,6 +259,8 @@ def human(size):
 
 
 WORKER_FLAG = "AGENT_BRIDGE_WORKER"
+PASS_ENV = "AGENT_BRIDGE_PASS_ENV"
+DENY_ENV = "AGENT_BRIDGE_DENY_ENV"
 SECRET_ENV = re.compile("KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL|AUTH|COOKIE", re.IGNORECASE)
 
 
@@ -268,16 +270,33 @@ def link(target, path):
         Path(path).symlink_to(target)
 
 
-def command_env(**extra):
+def env_names(name, value):
+    error = f"{name} must contain comma-separated environment variable names"
+    if not isinstance(value, str):
+        raise ValueError(error)
+    names = {part.strip() for part in value.split(",")} if value else set()
+    if any(not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", entry) for entry in names):
+        raise ValueError(error)
+    return names
+
+
+def env_policy(state):
+    return (env_names(PASS_ENV, os.environ.get(PASS_ENV, (state or {}).get("passEnv", ""))),
+            env_names(DENY_ENV, os.environ.get(DENY_ENV, "")))
+
+
+def configured_pass_env(state):
+    passed, denied = env_policy(state)
+    missing = sorted(name for name in passed - denied if not os.environ.get(name))
+    if missing:
+        raise ValueError(f"missing worker environment variables: {', '.join(missing)}. "
+                         f"Export them in the launching shell or set {PASS_ENV} to the names this job needs.")
+    return ",".join(sorted(passed))
+
+
+def command_env(*, state=None, **extra):
     """One environment boundary for workers and subprocesses; explicit denial wins over opt-in."""
-    policy = {}
-    for name in ("AGENT_BRIDGE_PASS_ENV", "AGENT_BRIDGE_DENY_ENV"):
-        value = os.environ.get(name, "")
-        names = {part.strip() for part in value.split(",")} if value else set()
-        if any(not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", entry) for entry in names):
-            raise ValueError(f"{name} must contain comma-separated environment variable names")
-        policy[name] = names
-    passed, denied = policy["AGENT_BRIDGE_PASS_ENV"], policy["AGENT_BRIDGE_DENY_ENV"]
+    passed, denied = env_policy(state)
     return {name: value for name, value in {**os.environ, **extra}.items()
             if name not in denied and (name in passed or not SECRET_ENV.search(name))}
 
@@ -290,10 +309,11 @@ def worker_env(job=None, *, state=None, **extra):
     if not state_home.is_absolute():
         state_home = Path.home() / ".local/state"
     lab_home = os.environ.get("AGENT_LAB_HOME", str(state_home / "agent-lab"))
+    env = command_env(state=state, **{"AGENT_LAB_HOME": lab_home, **extra})
     controller = identity.identity()
     return {
         # Native markers and command attribution belong to the new worker, not its launching loop.
-        **{name: value for name, value in command_env(**{"AGENT_LAB_HOME": lab_home, **extra}).items()
+        **{name: value for name, value in env.items()
            if name not in agent_session.VARIABLES and name != "AGENT_RESOURCES_AGENT_ID"},
         "AGENT_RESOURCES_HOST_PID_NAMESPACE": os.readlink("/proc/self/ns/pid"),
         "AGENT_RESOURCES_WORKER": "1",
@@ -337,6 +357,7 @@ def capped(cmd, state=None):
 def runner_started(state, path):
     state["runnerPid"] = os.getpid()
     save(path, state)
+    log(Path(path).parent, "runner_started")
     from .owner_binding import release_start_guard
 
     release_start_guard()

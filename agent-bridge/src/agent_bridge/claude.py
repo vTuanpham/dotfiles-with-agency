@@ -9,7 +9,7 @@ import time
 import uuid
 from pathlib import Path
 
-from . import quota_pressure
+from . import quota_pressure, worker_input
 from .core import (
     MESSAGING_RULE,
     POLL,
@@ -38,7 +38,9 @@ def command(state, job, resume=False):
         "--verbose",
         "--replay-user-messages",
         "--permission-prompts",
-        "none",
+        "host",
+        "--permission-prompt-tool",
+        "stdio",
         "--append-system-prompt",
         MESSAGING_RULE,
     ]
@@ -52,7 +54,8 @@ def command(state, job, resume=False):
     roots = [p for p in state.get("writableRoots", []) if p != state["cwd"]] if write else []
     sandbox = {"enabled": True, "failIfUnavailable": True, "allowUnsandboxedCommands": False}
     sandbox["filesystem"] = {"allowWrite": roots}
-    cmd += ["--permission-mode", "auto" if write else "dontAsk"]
+    # dontAsk skips the host callback even for AskUserQuestion.
+    cmd += ["--permission-mode", "auto" if write else "default"]
     if not write:
         cmd += ["--disallowedTools", "Edit", "Write", "NotebookEdit"]
     for root in roots:
@@ -220,6 +223,38 @@ def process(event, state, job, usage_baseline=None, compact=False):
         )
 
 
+def control_request(inputs, event, state, send):
+    identifier, request = event["request_id"], event["request"]
+    if request.get("subtype") != "can_use_tool":
+        send({"type": "control_response", "response": {
+            "subtype": "error", "request_id": identifier, "error": "Unsupported Bridge control request",
+        }})
+        return
+    tool, payload = request["tool_name"], request["input"]
+
+    def reply(action, answer):
+        response = {"behavior": "deny", "message": "The tool request was declined."}
+        if action == "once":
+            response = {"behavior": "allow", "updatedInput": payload}
+        elif action == "answer":
+            response = {"behavior": "allow", "updatedInput": {**payload, "answers": answer}}
+        send({"type": "control_response", "response": {
+            "subtype": "success", "request_id": identifier, "response": response,
+        }})
+
+    if tool == "AskUserQuestion":
+        try:
+            form = worker_input.answers_for(payload.get("questions", []), "question")
+        except (TypeError, KeyError, ValueError):
+            reply("reject", None)
+        else:
+            inputs.add(identifier, "form", form, ["answer", "reject"], reply)
+    elif state["sandbox"] == "workspace-write" and not payload.get("dangerouslyDisableSandbox"):
+        inputs.add(identifier, "permission", {"tool": tool, "input": payload}, ["once", "reject"], reply)
+    else:
+        reply("reject", None)
+
+
 def run(job, state, path, prompt, resume=False, compact=False):
     if compact:
         if state.get("activeTurnId"):
@@ -245,19 +280,23 @@ def run(job, state, path, prompt, resume=False, compact=False):
         start_new_session=True,
     )
     runner_started(state, path)
+    inputs = worker_input.Requests(job)
     buf = b""
     idle = False
     message_id = 0
     compacted = False
     usage_baseline = {"previous": None if resume else {}}
 
+    def write(message):
+        proc.stdin.write((json.dumps(message) + "\n").encode())
+        proc.stdin.flush()
+
     def send(text, identifier=None):
         nonlocal idle, message_id
         message = {"type": "user", "message": {"role": "user", "content": text}}
         if identifier:
             message["uuid"] = identifier
-        proc.stdin.write((json.dumps(message) + "\n").encode())
-        proc.stdin.flush()
+        write(message)
         message_id += 1
         idle = False
         state["activeTurnId"] = f"turn-{message_id}"
@@ -313,6 +352,12 @@ def run(job, state, path, prompt, resume=False, compact=False):
                     line, buf = buf.split(b"\n", 1)
                     try:
                         event = json.loads(line)
+                        if event.get("type") == "control_request" and not stdin_closed:
+                            control_request(inputs, event, state, write)
+                            continue
+                        if event.get("type") == "control_cancel_request":
+                            inputs.cancel(event.get("request_id"))
+                            continue
                         if prompt_id and event.get("type") == "user" and event.get("uuid") == prompt_id:
                             log(job, "prompt_accepted", turnId=prompt_turn)
                             prompt_id = None
@@ -332,6 +377,8 @@ def run(job, state, path, prompt, resume=False, compact=False):
                                     print(f"compact: no-op: {reason}")
                         if status is not None:
                             idle = status
+                            if idle:
+                                inputs.clear()
                     except json.JSONDecodeError:
                         pass
             if (Path(job) / "interrupt").exists():
@@ -351,17 +398,19 @@ def run(job, state, path, prompt, resume=False, compact=False):
                 )
                 proc.stdin.flush()
                 log(job, "interrupt_sent", request_id=request_id)
+                inputs.clear()
             if (Path(job) / "stop").exists():
                 (Path(job) / "stop").unlink()
                 log(job, "stopped")
                 os.killpg(proc.pid, signal.SIGTERM)
                 return
+            inputs.poll()
             if not compact and not stdin_closed:
                 poll_steers(job, send, state=state, defer=True)
             elif not compact and list((Path(job) / "steer").glob("[0-9]*.md")):
                 log(job, "steer_queued", level="urgent", message="resume to deliver")
                 return
-            if idle and (compact or not list((Path(job) / "steer").glob("[0-9]*.md"))):
+            if idle and not inputs.pending and (compact or not list((Path(job) / "steer").glob("[0-9]*.md"))):
                 if not stdin_closed:
                     proc.stdin.close()
                     stdin_closed = True
@@ -369,6 +418,7 @@ def run(job, state, path, prompt, resume=False, compact=False):
         log(job, "error", message=str(exc))
         raise
     finally:
+        inputs.clear()
         if proc.poll() is None:
             try:
                 os.killpg(proc.pid, signal.SIGTERM)

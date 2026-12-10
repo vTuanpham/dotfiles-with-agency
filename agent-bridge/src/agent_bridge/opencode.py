@@ -19,6 +19,7 @@ from urllib.parse import quote, urlsplit
 from agent_models.inventory import ZDR_FREE, unreviewed_free
 from agent_resources.heavy import prepare as heavy_directory
 
+from . import opencode_input
 from .core import (
     MESSAGING_RULE,
     POLL,
@@ -34,9 +35,10 @@ from .core import (
     steer_lock,
     worker_env,
 )
+from .opencode_http import NativeMessagePending, native_request
 from .peers import message_fields
 
-DECLINED = "The user declined this tool call"  # OpenCode's auto-reject; it then aborts the turn
+DECLINED = "The user declined this tool call"
 # The only free-tier models OpenCode documents as zero-retention and never trained on. Any other free model
 # may log or train on prompts, so the bridge refuses it. Refresh this list from OpenCode's model docs.
 
@@ -62,7 +64,6 @@ def command(state, job, prompt, resume=False, server_only=False):
     if server_only:
         cmd += ["--server-only"]
     else:
-        cmd += ["--format", "json"]
         if model:
             cmd += ["-m", model]
         if state.get("sessionId"):
@@ -74,12 +75,7 @@ def command(state, job, prompt, resume=False, server_only=False):
             ("OPENCODE_SERVER", "OPENCODE_PASSWORD")
         ):
             del env[key]
-    # bwrap confines writes; OpenCode's own outside-cwd check would otherwise reject reads anywhere and
-    # writes to writable roots (headless "ask" means reject)
-    permission = {"external_directory": {"*": "allow"}}
-    if state["sandbox"] == "read-only":
-        permission.update(edit="deny", bash="deny", webfetch="deny", websearch="deny")
-    env["OPENCODE_CONFIG_CONTENT"] = json.dumps({"permission": permission})
+    env["OPENCODE_CONFIG_CONTENT"] = json.dumps(opencode_input.config(state))
 
     writable = []
     if state["sandbox"] == "workspace-write":
@@ -146,38 +142,6 @@ def command(state, job, prompt, resume=False, server_only=False):
     args += ["--chdir", state["cwd"], "--"]
     args += cmd
     return args, env
-
-
-class NativeMessagePending(Exception):
-    """An admitted prompt is not yet in the session history."""
-
-
-def native_request(url, password, method, path, body=None):
-    parsed = urlsplit(url)
-    if (parsed.scheme != "http" or parsed.hostname != "127.0.0.1" or not parsed.port
-            or parsed.username or parsed.password or parsed.path or parsed.query or parsed.fragment):
-        raise ValueError("invalid OpenCode worker server address")
-    auth = base64.b64encode(("opencode:" + password).encode()).decode()
-    connection = http.client.HTTPConnection("127.0.0.1", parsed.port, timeout=2)
-    try:
-        connection.request(method, path, json.dumps(body) if body is not None else None,
-                           {"Authorization": "Basic " + auth, "Content-Type": "application/json"})
-        response = connection.getresponse()
-        if method == "GET" and response.status == 404:
-            raise NativeMessagePending()
-        if response.status != 200:
-            raise RuntimeError(f"OpenCode worker request rejected (HTTP {response.status})")
-        if response.getheader("Content-Type", "").split(";")[0] != "application/json":
-            raise ValueError("invalid OpenCode worker response")
-        raw = response.read(1048577)
-        if len(raw) > 1048576:
-            raise ValueError("OpenCode worker response too large")
-        data = json.loads(raw)
-        if not isinstance(data, dict):
-            raise ValueError("invalid OpenCode worker response")
-        return data.get("data")
-    finally:
-        connection.close()
 
 
 def steer_live(job, state, url, password, *, resume=True, skip=()):
@@ -342,9 +306,11 @@ def process(event, state, job, turn=None):
         log(job, "thread_started", sessionId=sid, model=state.get("model"))
     if sid:
         turn["session"] = True
-    if kind == "step_start" and sid and not turn.get("accepted"):
+    if kind in {"step_start", "prompt_accepted"} and sid and not turn.get("accepted"):
         turn["accepted"] = True
         log(job, "prompt_accepted")
+    if kind == "session_completed":
+        turn["finished"] = True
     elif kind == "text":
         text = (part.get("text") or "").strip()
         if text:
@@ -478,6 +444,7 @@ def compact_over_api(job, session, url, password):
 def run(job, state, path, prompt, resume=False, compact=False):
     if compact:
         return compact_session(job, state, path)
+    job = Path(job)
     if state.get("liveSteer"):
         recover_live_steer(job, state)
         if not prompt:
@@ -522,6 +489,9 @@ def run(job, state, path, prompt, resume=False, compact=False):
             stderr_path = Path(job) / "opencode.stderr.log"
             stderr_file = stderr_path.open("ab")
             proc = None
+            input_requests = {}
+            input_connection = {}
+            (job / opencode_input.FILE).unlink(missing_ok=True)
             try:
                 proc = subprocess.Popen(
                     capped(cmd, state),
@@ -533,14 +503,14 @@ def run(job, state, path, prompt, resume=False, compact=False):
                     bufsize=0,
                     start_new_session=True,
                 )
-                proc.stdin.write(pending.encode())
-                proc.stdin.close()
+                proc.stdin.write(json.dumps(pending, ensure_ascii=False).encode() + b"\n")
                 state["activeTurnId"] = f"turn-{turn + 1}"
                 state["effectiveEffort"] = None
                 state["resolvedModel"] = None
                 log_turn_started(job, state, state["activeTurnId"])
                 save(path, state)
                 buf, interrupted, server_url, retry_at, warned = b"", False, None, 0.0, False
+                turn_done = False
                 variant_messages = set()
                 turn_data = {"denied": [], "errors": [], "finished": False, "session": False}
                 while True:
@@ -561,6 +531,16 @@ def run(job, state, path, prompt, resume=False, compact=False):
                                 if server_url is not None or not isinstance(event["bridge_server"], str):
                                     raise RuntimeError("invalid OpenCode worker server announcement")
                                 server_url = event["bridge_server"]
+                                input_connection = {
+                                    "url": server_url, "password": password, "pid": os.getpid(),
+                                }
+                                continue
+                            if (isinstance(event, dict)
+                                    and set(event) in ({"bridge_input"}, {"bridge_input_closed"})):
+                                opencode_input.publish(job, input_connection, input_requests, event, state)
+                                continue
+                            if event == {"bridge_turn_done": True}:
+                                turn_done = True
                                 continue
                             batch.append(line + b"\n")
                             if event is not None:
@@ -585,6 +565,14 @@ def run(job, state, path, prompt, resume=False, compact=False):
                                         save(path, state)
                                 except (OSError, ValueError, KeyError, TypeError, RuntimeError):
                                     pass
+                    if turn_done:
+                        try:
+                            if server_url and state.get("liveSteer"):
+                                steer_live(job, state, server_url, password, resume=False)
+                        except (OSError, ValueError, KeyError, TypeError, RuntimeError):
+                            pass  # The existing recovery path retains the unconfirmed steer.
+                        proc.stdin.close()
+                        break
                     if server_url and state.get("sessionId") and time.monotonic() >= retry_at:
                         try:
                             delivered = steer_live(job, state, server_url, password, skip=initial_queue)
@@ -619,6 +607,9 @@ def run(job, state, path, prompt, resume=False, compact=False):
                     except json.JSONDecodeError:
                         pass
             finally:
+                (job / opencode_input.FILE).unlink(missing_ok=True)
+                for identifier in input_requests:
+                    log(job, "question_answered", inputId=identifier)
                 if proc is not None and proc.poll() is None:
                     try:
                         os.killpg(proc.pid, signal.SIGTERM)
@@ -642,6 +633,9 @@ def run(job, state, path, prompt, resume=False, compact=False):
             if code and not interrupted and (not denied or turn_data["errors"]):
                 tail = stderr_path.read_text(encoding="utf-8", errors="replace").strip()[-300:]
                 raise RuntimeError(f"opencode exited with code {code}: {tail}")
+            if not interrupted and turn_data["errors"] and not turn_data["finished"]:
+                error = turn_data["errors"][-1]
+                raise RuntimeError(error.get("message") or json.dumps(error))
             # exit 0 with no reply and no finished step (e.g. headless OpenCode cancelled a question form):
             # report it, but end normally so the session can be resumed (and lingering can answer).
             incomplete = not interrupted and not denied and not turn_data["finished"]
@@ -679,7 +673,7 @@ def run(job, state, path, prompt, resume=False, compact=False):
                 if continues < 3:
                     state["autoContinues"] = continues + 1
                     pending = (
-                        "The runner auto-denied these actions (outside this job's permissions): "
+                        "Permission was declined for these actions: "
                         + json.dumps(denied)
                         + ". Continue without them. If one is essential, finish everything else, "
                         "then send a message starting with 'URGENT:' that names the exact command "

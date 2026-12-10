@@ -56,6 +56,23 @@ def test_opencode_steers_synthetic_input_and_validates_native_target(monkeypatch
     assert not any("prompt" in row[1] for row in calls)
 
 
+def test_opencode_inventory_preserves_sessions_with_missing_directory(monkeypatch):
+    class API:
+        def call(self, method, path):
+            assert method == "GET"
+            if path.endswith("/active"):
+                return {"data": {item: {"type": "running"} for item in ("ses_first", "ses_ended")}}
+            if path.endswith("/ses_first"):
+                return {"data": {"id": "ses_first", "location": {"directory": "/project/opencode"}}}
+            raise RuntimeError("Session disappeared")
+
+    monkeypatch.setattr(opencode_messages, "Connection", API)
+    assert opencode_messages.sessions() == [
+        {"address": "opencode:ses_first", "status": "active", "cwd": "/project/opencode"},
+        {"address": "opencode:ses_ended", "status": "active", "cwd": None},
+    ]
+
+
 @pytest.mark.parametrize(
     "bad",
     [
@@ -78,17 +95,18 @@ def test_opencode_wrong_or_queued_receipt_never_retries(monkeypatch, bad):
     assert calls == ["GET", "POST"]
 
 
-def test_opencode_private_service_auth_and_process_identity(monkeypatch, tmp_path):
+@pytest.mark.parametrize("version", ["2.2.6", "2.5.1"])
+def test_opencode_private_service_auth_and_process_identity(monkeypatch, tmp_path, version):
     path = tmp_path / "state/opencode/service.json"
     path.parent.mkdir(parents=True)
     core.atomic_save(
-        path, {"url": "http://127.0.0.1:12345", "pid": 42, "version": "2.2.6", "password": "fixture-secret"}
+        path, {"url": "http://127.0.0.1:12345", "pid": 42, "version": version, "password": "fixture-secret"}
     )
     calls = []
 
     def call(self, method, route, body=None):
         calls.append((method, route, self.port, self.headers))
-        return {"pid": 42, "version": "2.2.6"}
+        return {"pid": 42, "version": version}
 
     monkeypatch.setattr(opencode_messages.Connection, "call", call)
     api = opencode_messages.Connection()
@@ -96,7 +114,7 @@ def test_opencode_private_service_auth_and_process_identity(monkeypatch, tmp_pat
     assert api.headers["Authorization"].startswith("Basic ")
     core.atomic_save(
         path,
-        {"url": "http://external.invalid:12345", "pid": 42, "version": "2.2.6", "password": "fixture-secret"},
+        {"url": "http://external.invalid:12345", "pid": 42, "version": version, "password": "fixture-secret"},
     )
     with pytest.raises(ValueError, match="local"):
         opencode_messages.Connection()
@@ -131,13 +149,15 @@ def agy(monkeypatch):
     return session, calls
 
 
-def test_agy_registers_private_connection_and_uses_native_agentapi(agy):
+def test_agy_registers_private_connection_and_uses_native_agentapi(agy, monkeypatch, tmp_path):
     session, calls = agy
+    monkeypatch.chdir(tmp_path)
     result = agy_messages.register()
     assert result["address"] == "agy:" + session
     assert "credential" not in json.dumps(result)
     assert agy_messages.sessions() == [
-        {"address": "agy:" + session, "status": "registered; liveness checked when sending"}
+        {"address": "agy:" + session, "status": "registered; liveness checked when sending",
+         "cwd": str(tmp_path)}
     ]
     binding = next((core.HOME / "messages").glob("*/endpoint.json"))
     assert binding.stat().st_mode & 0o777 == 0o600
@@ -148,6 +168,29 @@ def test_agy_registers_private_connection_and_uses_native_agentapi(agy):
     assert "From: codex:sender" in calls[1][0][4]
     assert calls[1][1]["env"]["ANTIGRAVITY_CSRF_TOKEN"] == "fixture-native-credential"
     assert "credential" not in json.dumps(result)
+
+
+@pytest.mark.parametrize("supports_cwd", [True, False])
+def test_agy_inbox_peer_inventory_accepts_old_and_new_servers(monkeypatch, agy, supports_cwd):
+    session, _ = agy
+    calls = []
+
+    def request(operation, **data):
+        assert operation == "list"
+        calls.append(data)
+        if data and not supports_cwd:
+            return {"status": "invalid"}
+        row = {"address": "agy:" + session, "status": "idle"}
+        if supports_cwd:
+            row["cwd"] = "/project/agy"
+        return {"sessions": [row]}
+
+    monkeypatch.setattr(inbox_messages, "request", request)
+    assert inbox_messages.sessions() == [{
+        "address": "agy:" + session, "status": "idle", "transport": "agy-inbox-acp",
+        "cwd": "/project/agy" if supports_cwd else None,
+    }]
+    assert calls == ([{"include_cwd": True}] if supports_cwd else [{"include_cwd": True}, {}])
 
 
 @pytest.mark.parametrize("status", ("sent", "busy", "ambiguous", "unknown", "missing"))

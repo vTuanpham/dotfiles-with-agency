@@ -20,7 +20,8 @@ Read `model-guide read subscriptions` only when the choice depends on a plan or 
   jobs missing this record use their own read-only native thread index. These are
   configured settings, not proof of which model served every request.
 - workspace-write permits network access; read-only disables it.
-- Questions (`question` events) are answered by writing `<job>/inbox/<requestId>.md` within 120 s. Otherwise the worker proceeds on its own judgment.
+- `input` answers structured questions and ordinary MCP forms. Unanswered questions
+  time out after two minutes. Bridge declines sandbox expansion requests.
 - Each job runs with a private `CODEX_HOME` (`<job>/home/codex`): its threads, sqlite and logs never reach the user's `codex resume` and are deleted with the job. Instructions, skills, rules and hooks are shared by symlink, `config.toml` is a copy, and the login is a symlink to the real `auth.json`.
 
 ## Quota and accounts

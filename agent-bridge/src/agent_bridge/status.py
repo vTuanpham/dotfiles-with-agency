@@ -32,7 +32,7 @@ from .status_activity import (
     socket_bytes,
     tree_cpu,
 )
-from .status_inputs import EventLog, quotas, read_job, tidy, timestamp, unanswered
+from .status_inputs import EventLog, pending_input_ids, quotas, read_job, tidy, timestamp, unanswered
 from .status_model import (
     Dependency,
     DirectMessage,
@@ -313,12 +313,14 @@ class Collector:
                 direct_messages.extend(_direct_messages(job.parent.name, identifier, cached.rows, now))
                 if not state.get("retiredAt"):
                     all_events.extend(events)
+                pending_inputs = pending_input_ids(evs)
                 pending = [
                     e
-                    for e in events
+                    for raw, e in cached.rows
                     if e.informational
                     and e.offset > cursor["through"]
                     and not (e.kind == "turn_completed" and e.offset <= cursor["completed"])
+                    and (e.kind != "question" or "inputId" not in raw or raw["inputId"] in pending_inputs)
                 ]
                 wake.extend(e for e in pending if e.wakes)
                 # Keep pending info as well as the bounded timeline: watch cannot lose an unseen event.
@@ -360,7 +362,7 @@ class Collector:
                 mode, reason = ("running", "runner alive") if alive else ("idle", "no live runner")
                 requests = [r for r in queue.requests if r.job == identifier and r.state == "queued"]
                 retry = state.get("retry")
-                unhandled = unanswered(job, evs)
+                unhandled = unanswered(job, evs, len(pending_inputs))
                 if requests:
                     mode, reason = (
                         ("paused", f"paused by root: {queue.pause_reason}")
@@ -369,7 +371,7 @@ class Collector:
                     )
                 elif alive and (retry or substantive.get("kind") in {"retry_wait", "retryable_error"}):
                     mode, reason = "retrying", "retry backoff; same session and model"
-                elif alive and unhandled and any(e.kind == "question" for e in pending):
+                elif alive and (pending_inputs or unhandled and any(e.kind == "question" for e in pending)):
                     mode, reason = "blocked_on_question", "waiting for question answer"
                 elif alive and substantive.get("kind") == "root_wait":
                     mode, reason = "waiting_for_root", "waiting for root"

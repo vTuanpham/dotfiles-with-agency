@@ -60,7 +60,9 @@ def register():
         raise ValueError("Registration requires the originating native Antigravity session")
     environment = {name: os.environ.get(name) for name in CONNECTION_ENV}
     validate(environment)
-    core.atomic_save(directory(target) / "endpoint.json", {"address": target, "environment": environment})
+    core.atomic_save(directory(target) / "endpoint.json", {
+        "address": target, "environment": environment, "cwd": messages.session_cwd(os.getcwd()),
+    })
     return {"version": 1, "address": target, "transport": "agy-agentapi"}
 
 
@@ -169,5 +171,6 @@ def sessions():
         if harness != "agy" or directory(target) != path.parent:
             raise ValueError("Invalid Antigravity connection binding")
         validate(binding.get("environment"))
-        rows.append({"address": target, "status": "registered; liveness checked when sending"})
+        rows.append({"address": target, "status": "registered; liveness checked when sending",
+                     "cwd": messages.session_cwd(binding.get("cwd"))})
     return rows

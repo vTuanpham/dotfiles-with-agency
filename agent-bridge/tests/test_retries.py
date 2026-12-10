@@ -57,7 +57,9 @@ def test_retries_continue_same_session_and_model_without_early_wake(job):
     assert calls == [("work", False, "same-model", "original"),
                      ("Continue.", True, "same-model", "original")]
     events = cli.events(job)
-    assert [event["kind"] for event in events] == ["attempt_failed", "retry_wait", "turn_completed"]
+    assert [event["kind"] for event in events] == [
+        "attempt_failed", "runner_started", "retry_wait", "turn_completed",
+    ]
     assert not any(event["kind"] == "root_prompt" for event in events)
     assert all(not urgent(event, include_info=True) for event in events[:-1])
     assert urgent(events[-1], include_info=True)  # the successful turn completion

@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from agent_bridge import opencode
+from agent_bridge import opencode, opencode_input
 
 
 @pytest.mark.parametrize("outcome", ["session.compaction.ended", "session.compaction.failed"])
@@ -247,21 +247,18 @@ def test_command_confines_both_modes_and_sets_permissions(monkeypatch, tmp_path)
     assert "--session" in cmd and "sid" in cmd
     assert "prompt" not in cmd
     assert cmd[cmd.index("-m") + 1] == "openrouter/google/gemma-4-31b-it:free#high"
-    outside = {"external_directory": {"*": "allow"}}
-    assert json.loads(env["OPENCODE_CONFIG_CONTENT"])["permission"] == outside
+    assert json.loads(env["OPENCODE_CONFIG_CONTENT"]) == {
+        "permissions": opencode_input.rules(["webfetch", "websearch"], "ask"),
+    }
 
     st["sandbox"] = "read-only"
     cmd, env = opencode.command(st, job, "read", resume=False)
     bind_sources = [cmd[index + 1] for index, value in enumerate(cmd) if value == "--bind"]
     assert str(tmp_path) not in bind_sources
-    permission = json.loads(env["OPENCODE_CONFIG_CONTENT"])["permission"]
-    assert permission == {
-        **outside,
-        "edit": "deny",
-        "bash": "deny",
-        "webfetch": "deny",
-        "websearch": "deny",
-    }
+    config = json.loads(env["OPENCODE_CONFIG_CONTENT"])
+    protected = ["edit", "shell", "webfetch", "websearch"]
+    assert config["permissions"][-4:] == opencode_input.rules(protected, "deny")
+    assert [p["resource"] for p in config["policies"]] == [f"{action}:*" for action in protected]
 
 
 def test_opencode_steer_survives_spawn_failure_and_is_redelivered(monkeypatch, tmp_path):
@@ -291,6 +288,24 @@ def test_opencode_steer_survives_spawn_failure_and_is_redelivered(monkeypatch, t
     ]
     assert (job / "steer/sent/001.md").is_file()
     assert json.loads(state_path.read_text())["inflight"] is None
+
+
+@pytest.mark.parametrize("exit_code", [0, 1])
+def test_provider_failure_leaves_steer_pending(monkeypatch, tmp_path, exit_code):
+    job = tmp_path / "job"
+    (job / "steer").mkdir(parents=True)
+    steer = job / "steer/001.md"
+    steer.write_text("handle this steer")
+    path = job / "state.json"
+    failure = (b'{"type":"error","sessionID":"sid","error":'
+               b'{"type":"provider.no-route","message":"Model unavailable"}}\n')
+    fake_turns(monkeypatch, [failure, b""], [exit_code])
+    with pytest.raises(RuntimeError, match="Model unavailable|opencode exited with code 1"):
+        opencode.run(job, state(tmp_path), path, "", resume=True)
+
+    assert steer.read_text() == "handle this steer"
+    assert json.loads(path.read_text())["inflight"]["file"] == steer.name
+    assert not (steer.parent / "sent" / steer.name).exists()
 
 
 @pytest.mark.parametrize("model", [
@@ -358,7 +373,7 @@ def fake_turns(monkeypatch, outputs, codes):
 
     class Input:
         def write(self, value):
-            prompts.append(value)
+            prompts.append(json.loads(value).encode())
 
         def close(self):
             pass
@@ -526,7 +541,7 @@ def test_denied_call_is_reported_and_worker_continues(monkeypatch, tmp_path):
     events = [json.loads(line) for line in (job / "live.jsonl").read_text().splitlines()]
     assert [e["denied"] for e in events if e["kind"] == "permission_denied"] == [["cd /tmp"]]
     assert not any(e["kind"] == "error" for e in events)
-    assert len(commands) == 2 and "auto-denied" in prompts[1].decode()
+    assert len(commands) == 2 and "Permission was declined" in prompts[1].decode()
 
 
 def test_denial_does_not_hide_provider_error(monkeypatch, tmp_path):

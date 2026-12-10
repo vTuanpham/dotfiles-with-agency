@@ -7,9 +7,10 @@
 - **Compact**: `agent-bridge compact <job>` resumes an idle session, discovers ACP's compact command and confirms a new native checkpoint before reporting success.
 - Bridge requests reads anywhere, workspace-write for the cwd plus writable roots, and commands in AGY's terminal sandbox with no network. Read-only workers use a [job-local pre-tool hook](https://antigravity.google/docs/hooks#pretooluse) to refuse shell commands and file edits at the tool level so the review can continue. Explicit `--allow 'command(...)'` rules keep native command handling.
   - Additional access is requested through AGY's allow rules; its native contract gives deny rules precedence.
-  - ACP approval requests are declined and logged as urgent. AGY can still ask
-    before reading outside the workspace, where declining can end the turn.
-    An `end_turn` result after a declined action reports `denied`. In native CLI 1.5.9 probes, default ACP
+  - `input` handles ACP forms and can approve a read once when AGY offers that
+    choice and the worker has no explicit deny rules. Bridge declines other
+    approval requests. An `end_turn` after a declined action reports `denied`.
+    In native CLI 1.5.9 probes, default ACP
     requested approval despite matching allow or deny rules. ACP `auto` ran a
     command and wrote a file despite explicit deny rules; `--process-per-session`
     did not fix the command denial. The ordinary headless CLI enforced the same

@@ -18,12 +18,14 @@ from . import (
     groups,
     login,
     opencode,
+    opencode_input,
     owner_binding,
     retirement,
     retries,
     status,
     status_render,
     waiting,
+    worker_input,
 )
 from .acknowledgements import acknowledge, event_lines
 from .assessment import DEFAULT_DECLARED_WAIT_SECONDS, SILENCE_SECONDS
@@ -33,6 +35,7 @@ from .core import (
     LARGE_CONTEXT,
     POLL,
     WORKER_FLAG,
+    configured_pass_env,
     job_caps,
     load_state,
     lock_runner,
@@ -353,8 +356,8 @@ def main():
         os.environ.get(WORKER_FLAG)
         and len(sys.argv) > 1
         and not any(flag in sys.argv[1:] for flag in ("-h", "--help"))
-        and sys.argv[1] in {"start", "resume", "steer", "interrupt", "stop", "compact", "retire", "handoff",
-                            "restore", "purge", "sessions", "ack", "group"}
+        and sys.argv[1] in {"start", "resume", "steer", "input", "interrupt", "stop", "compact",
+                            "retire", "handoff", "restore", "purge", "sessions", "ack", "group"}
     ):
         print("agent-bridge: delegated workers can't drive agent-bridge jobs", file=sys.stderr)
         raise SystemExit(2)
@@ -379,7 +382,7 @@ def main():
     msg = sub.add_parser("message", help="native messages between existing sessions (no job takeover)")
     actions = msg.add_subparsers(dest="message_action", required=True)
     actions.add_parser("whoami", help="print this agent's native reply address")
-    actions.add_parser("list", help="list native tasks, active sessions and registered relays as JSON")
+    actions.add_parser("list", help="list native sessions and their working directories as JSON")
     actions.add_parser("register", help="register this agy session's private native API connection")
     send = actions.add_parser("send", help="send once through the recipient's native agent-message API")
     send.add_argument("target", help="HARNESS:SESSION_ID; exact native ID, never a title")
@@ -450,12 +453,6 @@ def main():
             '(e.g. web_search="live"); repeatable'
         ),
     )
-    s.add_argument(
-        "--allow",
-        action="append",
-        help="agy permission rule, e.g. 'read_url(*)' for network or 'command(gh)'; repeatable",
-    )
-    s.add_argument("--deny", action="append", help="agy permission rule; deny takes precedence; repeatable")
     s.add_argument("--prompt-file", help="read prompt from PATH or '-' for stdin; default is <job>/prompt.md")
     s.add_argument("--detach", action="store_true", help="run in the background and return the job path")
     s.add_argument("--watch", **WATCH)
@@ -472,6 +469,11 @@ def main():
     r.add_argument("job", help="job as <owner>/<name>")
     r.add_argument("--model", help="switch model starting on the next turn")
     r.add_argument("--effort", help="switch effort or variant starting on the next turn")
+    for parser in (s, r):
+        scope = "AGY or OpenCode" if parser is s else "OpenCode"
+        parser.add_argument("--allow", action="append", metavar="RULE", help=f"{scope} tool rule; repeatable")
+        parser.add_argument("--deny", action="append", metavar="RULE",
+                            help=f"{scope} tool rule; deny takes precedence; repeatable")
     r.add_argument("--gpu", action=argparse.BooleanOptionalAction,
                    help="grant or remove WSL CUDA access on the next backend launch")
     choice = r.add_mutually_exclusive_group()
@@ -525,6 +527,17 @@ def main():
         "--watch", nargs="?", const=1800, metavar="SECONDS",
         help="run detached, then stay until the first urgent event (default: 1800 seconds)",
     )
+    native_input = sub.add_parser("input", help="list or answer a worker's pending native input")
+    native_input.add_argument("job", help="job as <owner>/<name>")
+    native_input.add_argument("id", nargs="?", help="request ID from the list")
+    reply = native_input.add_mutually_exclusive_group()
+    reply.add_argument("--once", dest="decision", action="store_const", const="once",
+                       help="approve this request when offered")
+    reply.add_argument("--always", dest="decision", action="store_const", const="always",
+                       help="save a permission when offered")
+    reply.add_argument("--deny", dest="decision", action="store_const", const="reject",
+                       help="decline the request")
+    reply.add_argument("--answer", metavar="JSON", help="field values for a native form")
     for name in ("interrupt", "stop", "compact"):
         descriptions = {
             "interrupt": "request that the current turn end without stopping the job",
@@ -808,6 +821,11 @@ def main():
                     acknowledge(job, completion)
             return
         job = resolve_job(a.job)
+        if a.command == "input":
+            with owner_binding.access(job.parent, root_identity()):
+                backend = load_state(job)["backend"]
+                control = opencode_input.control if backend == "opencode" else worker_input.control
+                return control(job, a.id, a.decision, a.answer)
         if a.command in ROOT_COMMANDS or a.command == "compact":
             with owner_binding.guard(job.parent, root_identity()):
                 pass
@@ -821,6 +839,7 @@ def main():
         state_path = job / "state.json"
         steer_path = None
         roots = None
+        pass_env = None
         change_roots = a.command in ("resume", "steer") and bool(a.writable_root or a.remove_writable_root)
         if a.command == "steer":
             if (a.text is None) == (a.prompt_file is None):
@@ -862,6 +881,8 @@ def main():
                         print(hint, file=sys.stderr)
                         text = (f"[Bridge: If this task needs CUDA and /dev/dxg is missing, send URGENT to "
                                 f"the coordinator and pause GPU work. {hint}]\n\n{text}")
+                    if runner_fd is not None:
+                        pass_env = configured_pass_env(state)
                     steer_path = make_steer(job, text)
                     if a.queue and state.get("backend") in {"opencode", "agy"}:
                         steer_path.with_suffix(".queue").touch(mode=0o600)
@@ -966,6 +987,14 @@ def main():
             (job / "steer").mkdir(exist_ok=True)
             (job / "inbox").mkdir(exist_ok=True)
         if a.command in {"start", "resume"}:
+            if a.allow or a.deny:
+                if state["backend"] == "opencode":
+                    for action in ("allow", "deny"):
+                        if (rules := getattr(a, action)) is not None:
+                            opencode_input.rules(rules, action)
+                            state[action] = rules
+                elif state["backend"] != "agy" or a.command == "resume":
+                    raise ValueError("--allow and --deny require OpenCode start or resume, or AGY start")
             if a.gpu is not None:
                 state["gpu"] = a.gpu
             if state.get("gpu"):
@@ -979,6 +1008,12 @@ def main():
             state.update(caps)
         if a.command == "steer" and a.gpu:
             state["gpu"] = True
+        if pass_env is None:
+            pass_env = configured_pass_env(state)
+        if pass_env:
+            state["passEnv"] = pass_env
+        else:
+            state.pop("passEnv", None)
         if resume:
             prompt = read_prompt(a.prompt_file) if getattr(a, "prompt_file", None) else ""
             if a.command == "resume" and not prompt and not list((job / "steer").glob("[0-9]*.md")):

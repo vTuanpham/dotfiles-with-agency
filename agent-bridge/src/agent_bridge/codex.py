@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import select
 import shutil
 import signal
@@ -11,7 +12,7 @@ import uuid
 from collections import deque
 from pathlib import Path
 
-from . import quota_pressure
+from . import quota_pressure, worker_input
 from .core import (
     MESSAGING_RULE,
     POLL,
@@ -29,7 +30,6 @@ from .core import (
     worker_env,
 )
 
-QUESTION_TIMEOUT = 120
 QUOTA_READ = 120  # seconds between account limit reads while a turn runs
 SHARED = ("AGENTS.md", "skills", "plugins", "rules", "hooks.json", "model-catalogs")
 
@@ -206,6 +206,35 @@ def record_settings(state, response):
     state["effectiveEffort"] = reported_setting(response, "reasoningEffort")
 
 
+def answer_question(rpc, native_id, questions, action, answer):
+    if action == "timeout":
+        answer = dict.fromkeys(questions, "No reply arrived before the timeout. Proceed using your judgment.")
+    rpc.send({"id": native_id, "result": {"answers": {
+        key: {"answers": value if isinstance(value, list) else [value]}
+        for key, value in (answer or {}).items()
+    }}})
+
+
+def inbox_answer(job, identifier, request):
+    keys = request.get("answerKeys", [])
+    if not keys or not re.fullmatch(r"[A-Za-z0-9_-]+", str(identifier)):
+        return None
+    path = Path(job) / "inbox" / f"{identifier}.md"
+    if path.is_symlink() or not path.is_file():
+        return None
+    text = path.read_text(encoding="utf-8").strip()
+    lines = (line.partition(":") for line in text.splitlines())
+    answer = {keys[0]: text} if len(keys) == 1 else dict(
+        (key.strip(), value.strip()) for key, sep, value in lines if sep and key.strip() in keys
+    )
+    try:
+        worker_input.check_answer(request, answer)
+    except ValueError:
+        return None
+    path.unlink(missing_ok=True)
+    return "answer", answer
+
+
 def run(job, state, path, prompt, resume=False, compact=False):
     if state["sandbox"] == "workspace-write":
         (Path(job) / "out").mkdir(exist_ok=True)
@@ -215,7 +244,7 @@ def run(job, state, path, prompt, resume=False, compact=False):
     usage = {}
     quota_read = time.monotonic()
     awaiting = False
-    pending = {}
+    inputs = worker_input.Requests(job)
     known = None
     runner_started(state, path)
 
@@ -403,7 +432,7 @@ def run(job, state, path, prompt, resume=False, compact=False):
                     log(job, "compacted", turnId=p.get("turnId"))
                     state.pop("contextTokens", None)  # unknown until the next request reports it
                 elif method == "serverRequest/resolved":
-                    pending.pop(str(p.get("requestId", "")), None)
+                    inputs.cancel(p.get("requestId"))
                 elif method == "turn/completed":
                     t = p.get("turn") or {}
                     log(
@@ -419,23 +448,21 @@ def run(job, state, path, prompt, resume=False, compact=False):
                     awaiting = False
                     read_quota(rpc, job, state)
                     if turn == t.get("id"):
+                        inputs.clear()
                         turn = None
                         persist()
-                elif method == "item/tool/requestUserInput" and "id" in m:
-                    pending[str(m["id"])] = (m["id"], p, time.monotonic() + QUESTION_TIMEOUT)
-                    from .peers import message_fields
-
-                    question_text = json.dumps(
-                        p.get("questions", []), ensure_ascii=False, separators=(",", ":")
-                    )
-                    log(
-                        job,
-                        "question",
-                        requestId=str(m["id"]),
-                        turnId=p.get("turnId"),
-                        questions=p.get("questions", []),
-                        **message_fields(question_text),
-                    )
+                elif method == "item/tool/requestUserInput" and "id" in m and p.get("threadId") == thread:
+                    try:
+                        form = worker_input.answers_for(p.get("questions", []), "id")
+                    except (TypeError, KeyError, ValueError):
+                        answer_question(rpc, m["id"], [], "reject", None)
+                    else:
+                        inputs.add(m["id"], "form", form, ["answer", "reject"],
+                                   lambda action, answer, identifier=m["id"], keys=form["answerKeys"]:
+                                   answer_question(rpc, identifier, keys, action, answer))
+                elif method == "mcpServer/elicitation/request" and "id" in m and p.get("threadId") == thread:
+                    worker_input.elicitation(inputs, m["id"], p, lambda result, identifier=m["id"]:
+                                             rpc.send({"id": identifier, "result": result}))
                 elif method and "id" in m:
                     if method == "item/permissions/requestApproval":
                         rpc.send({"id": m["id"], "result": {"permissions": {}}})
@@ -450,43 +477,13 @@ def run(job, state, path, prompt, resume=False, compact=False):
                         rpc.send({"id": m["id"], "result": {"decision": "decline"}})
                     else:
                         rpc.send({"id": m["id"], "error": {"code": -32601, "message": "unsupported request"}})
-            for key, (request_id, params, deadline) in list(pending.items()):
-                answer_file = Path(job) / "inbox" / f"{key}.md"
-                body = answer_file.read_text(encoding="utf-8").strip() if answer_file.is_file() else ""
-                questions = params.get("questions", [])
-                answers = {}
-                if body and len(questions) == 1:
-                    answers[str(questions[0]["id"])] = {"answers": [body]}
-                elif body:
-                    for line in body.splitlines():
-                        qid, sep, answer = line.partition(":")
-                        if sep and answer.strip():
-                            answers[qid.strip()] = {"answers": [answer.strip()]}
-                expired = time.monotonic() >= deadline
-                if expired:
-                    for question in questions:
-                        answers.setdefault(
-                            str(question["id"]),
-                            {
-                                "answers": [
-                                    "No human reply arrived before the timeout; proceed using "
-                                    "your best judgment."
-                                ]
-                            },
-                        )
-                if len(answers) == len(questions):
-                    rpc.send({"id": request_id, "result": {"answers": answers}})
-                    pending.pop(key)
-                    answer_file.unlink(missing_ok=True)
-                    if body:
-                        log(job, "question_answered", requestId=key)
-                    if expired and not body:
-                        log(job, "question_timeout", requestId=key)
+            inputs.poll(lambda identifier, request: inbox_answer(job, identifier, request))
             if (Path(job) / "stop").exists() or (Path(job) / "interrupt").exists():
                 marker = "stop" if (Path(job) / "stop").exists() else "interrupt"
                 (Path(job) / marker).unlink(missing_ok=True)
                 if turn:
                     rpc.call("turn/interrupt", {"threadId": thread, "turnId": turn})
+                    inputs.clear()
                 if marker == "stop":
                     log(job, "stopped")
                     return
@@ -499,7 +496,7 @@ def run(job, state, path, prompt, resume=False, compact=False):
             if (
                 not turn
                 and not awaiting
-                and not pending
+                and not inputs.pending
                 and (compact or not list((Path(job) / "steer").glob("[0-9]*.md")))
             ):
                 return
@@ -507,6 +504,7 @@ def run(job, state, path, prompt, resume=False, compact=False):
         log(job, "error", message=str(exc))
         raise
     finally:
+        inputs.clear()
         rpc.close()
         sync_auth(job)
         runner_finished(state, path)

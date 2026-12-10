@@ -91,6 +91,10 @@ Messages remain peer content and grant no user approval. The
 
 ## When a worker needs you
 
+List a worker's native requests with `agent-bridge input JOB`. To reply, add the
+request ID and one of its listed options, such as `--answer '{"key":"value"}'`,
+`--once`, or `--deny`. Replies go to the current turn. Use `steer` for follow-up instructions.
+
 Choose a group policy when launching several workers. Default `each` batches
 completions for 60 seconds; `all` waits for the group (optionally `--max-wait`),
 and `quiet` leaves results visible. `group set OWNER NAME --wake all --members a b`
@@ -196,14 +200,17 @@ Worker launches remove variables whose names contain `KEY`, `TOKEN`, `SECRET`,
 `PASSWORD`, `CREDENTIAL`, `AUTH` or `COOKIE` (case-insensitive). Normal runtime,
 locale, proxy and backend config paths remain available; existing backend auth
 files are unchanged. Set `AGENT_BRIDGE_PASS_ENV=NAME1,NAME2` in the root environment
-to pass specific variables a job needs. `AGENT_BRIDGE_DENY_ENV=NAME1,NAME2` adds
-exact names to remove, taking precedence over pass-through. Lists use exact,
-case-sensitive names and reject wildcards or malformed entries without echoing
-their contents.
+when launching a job to pass specific variables it needs. Bridge stores the names
+with the job and reads their current values from the launching shell on every
+restart, including `resume` and `steer` on an idle job. A missing or empty value
+blocks the launch. Set `AGENT_BRIDGE_PASS_ENV` on the next launch to replace the
+saved list, or set it to an empty string to clear it.
+`AGENT_BRIDGE_DENY_ENV=NAME1,NAME2` takes precedence for the current launch.
+Lists use exact, case-sensitive names and reject wildcards or malformed entries
+without echoing their contents.
 
 The filter applies at Bridge worker/helper launch. Standalone resource commands
-preserve their caller's environment; account queries use their own selected login. Set pass-through before launching a worker: a removed variable
-cannot be recovered from its parent environment later. Variables such as
+preserve their caller's environment; account queries use their own selected login. Variables such as
 `SSH_AUTH_SOCK` also match the default filter and need explicit pass-through
 when required. This filters inherited environments; it does not restrict auth
 files or prevent a shell startup file from exporting variables again. Start a

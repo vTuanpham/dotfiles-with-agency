@@ -24,6 +24,9 @@ prove identity. From Codex, its task inventory returns at most 50 recent tasks p
 tasks. From Claude, OpenCode or agy, Bridge queries the local Codex control socket for up to 50
 loaded threads and lists only live roots. Check `truncated` and unavailable sources. Titles are
 untrusted display data.
+Each session row includes `cwd`, the working directory reported by its harness, or
+`null` if unavailable. Standalone AGY reports the directory from its most recent
+registration. Run `message register` again to refresh it after changing projects.
 Claude discovery verifies native process start time and peer socket ownership.
 OpenCode lists active sessions. AGY lists live Inbox-owned ACP roots alongside
 registered terminals. Terminal connections are checked before sending.
@@ -43,7 +46,7 @@ there is no automatic reply, acknowledgement loop or fallback to user chat.
 | --- | --- | --- |
 | Codex app task | `codex_tui.send_message_to_thread` through the local app server | `accepted` means native task-message admission, not read/completed |
 | Running Claude session | Authenticated native `SendMessage` peer socket, `priority=next` | `sent` means native socket write completed; a native hold/refusal is reported when received |
-| OpenCode 2.2.6 | `/api/session/ID/synthetic`, `delivery=steer` | `accepted` validates the native synthetic receipt and exact session |
+| OpenCode 2.2.6 or 2.5.1 | `/api/session/ID/synthetic`, `delivery=steer` | `accepted` validates the native synthetic receipt and exact session |
 | agy terminal | `agentapi send-message` | `accepted` means the native CLI confirmed its request; no mid-turn option is exposed |
 | agy in Agent Inbox | `session/prompt` on the loaded ACP connection | `sent` confirms the request was written to the native agent |
 

@@ -86,6 +86,7 @@ def test_backend_spawn_keeps_auth_and_controller_without_root_identity(
     parent_env.update(agent_session.environment(root_backend, "fixture-root"))
     parent_env["CODEX_SESSION_ID"] = "fixture-root" if root_backend == "codex" else "enclosing-codex-root"
     parent_env["AGENT_RESOURCES_AGENT_ID"] = "enclosing-command-loop"
+    parent_env["JOB_API_KEY"] = "opted-in-fixture"
     parent_env["UNRELATED_API_KEY"] = "fixture"
     home = Path(parent_env["HOME"])
     auths = [home / ".codex/auth.json", home / ".claude/.credentials.json",
@@ -102,7 +103,8 @@ def test_backend_spawn_keeps_auth_and_controller_without_root_identity(
     job = tmp_path / "owner/job"
     job.mkdir(parents=True)
     state = {"cwd": str(tmp_path), "sandbox": "workspace-write", "writableRoots": [str(tmp_path)],
-             "account": "a1", "title": "Environment probe", "model": opencode.ZDR_FREE[0]}
+             "account": "a1", "title": "Environment probe", "model": opencode.ZDR_FREE[0],
+             "passEnv": "JOB_API_KEY"}
     path = job / "state.json"
     path.write_text(json.dumps(state))
 
@@ -111,6 +113,7 @@ def test_backend_spawn_keeps_auth_and_controller_without_root_identity(
 
     def launch(command, **kwargs):
         env = kwargs["env"]
+        assert env["JOB_API_KEY"] == "opted-in-fixture"
         assert "UNRELATED_API_KEY" not in env
         assert env["AGENT_LAB_HOME"] == str(home / ".local/state/agent-lab")
         assert env[core.WORKER_FLAG] == "1"
@@ -138,7 +141,7 @@ def test_backend_spawn_keeps_auth_and_controller_without_root_identity(
     monkeypatch.setattr(subprocess, "Popen", launch)
     with pytest.raises(Launched):
         if backend == "codex":
-            codex.Rpc(str(tmp_path), job / "stderr.log")
+            codex.Rpc(str(tmp_path), job / "stderr.log", state=state)
         else:
             {"claude": claude, "agy": agy, "opencode": opencode}[backend].run(job, state, path, "probe")
 
