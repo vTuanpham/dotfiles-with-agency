@@ -58,21 +58,29 @@ def job_state(tmp_path):
     return job, path, state
 
 
-@pytest.mark.parametrize("sandbox", ["workspace-write", "read-only"])
-def test_worker_output_directory_follows_sandbox(monkeypatch, tmp_path, sandbox):
+@pytest.mark.parametrize("sandbox,resume", [
+    ("workspace-write", False), ("workspace-write", True), ("read-only", False),
+])
+def test_writable_directories_follow_sandbox_on_launch(monkeypatch, tmp_path, sandbox, resume):
     job, path, state = job_state(tmp_path)
     state["sandbox"] = sandbox
+    extra = tmp_path / "extra"
+    extra.mkdir()
+    state["writableRoots"] = [str(extra)]
+    if resume:
+        state["threadId"] = "thread-1"
     rpc = FakeRpc(state["cwd"], job / "stderr", [
         {"method": "turn/completed", "params": {"turn": {"id": "turn-1", "status": "completed"}}}
     ])
     monkeypatch.setattr(codex, "Rpc", lambda *args: rpc)
     monkeypatch.setattr(codex, "runner_started", lambda *_: None)
     monkeypatch.setattr(codex, "runner_finished", lambda *_: None)
-    codex.run(job, state, path, "prompt")
+    codex.run(job, state, path, "prompt", resume=resume)
+    assert any(method == ("thread/resume" if resume else "thread/start") for method, _ in rpc.calls)
     policy = next(params["sandboxPolicy"] for method, params in rpc.calls if method == "turn/start")
     if sandbox == "workspace-write":
         assert (job / "out").is_dir()
-        assert str(job / "out") in policy["writableRoots"]
+        assert policy["writableRoots"] == [str(extra), str(job / "out")]
     else:
         assert policy["type"] == "readOnly"
         assert not (job / "out").exists()

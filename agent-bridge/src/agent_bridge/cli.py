@@ -83,6 +83,24 @@ def root_identity():
     return owner_binding.identity()
 
 
+def updated_writable_roots(state, add, remove):
+    if state["sandbox"] != "workspace-write":
+        raise RuntimeError("writable root changes require workspace-write")
+    if "" in add or "" in remove:
+        raise ValueError("writable root paths must not be empty")
+    additions = [Path(path).expanduser().resolve() for path in add]
+    removals = {str(Path(path).expanduser().resolve()) for path in remove}
+    for path in additions:
+        if not path.is_dir():
+            raise ValueError(f"writable root is not an existing directory: {path}")
+    if str(Path(state["cwd"]).resolve()) in removals:
+        raise ValueError("the job's working directory is always writable in workspace-write mode")
+    added = [str(path) for path in additions]
+    if removals.intersection(added):
+        raise ValueError("cannot add and remove the same writable root")
+    return [root for root in dict.fromkeys([*state["writableRoots"], *added]) if root not in removals]
+
+
 def switch_text(switch):
     return ", ".join(f"{key}={switch[key]}" for key in ("model", "effort") if switch.get(key))
 
@@ -496,6 +514,11 @@ def main():
     st.add_argument("text", nargs="?", help="steer text (use either this or --prompt-file)")
     st.add_argument("--prompt-file", help="read steer from PATH or '-' for stdin")
     st.add_argument("--gpu", action="store_true", help="grant WSL CUDA when launching the idle worker")
+    for parser in (r, st):
+        parser.add_argument("--writable-root", action="append", default=[], metavar="PATH",
+                            help="grant an existing path at launch (workspace-write only, repeatable)")
+        parser.add_argument("--remove-writable-root", action="append", default=[], metavar="PATH",
+                            help="remove an extra grant at launch (workspace-write only, repeatable)")
     delivery = st.add_mutually_exclusive_group()
     delivery.add_argument("--queue", action="store_true", help="queue only; do not start an idle job")
     delivery.add_argument(
@@ -578,6 +601,8 @@ def main():
     if a.command == "steer":
         if a.queue and a.gpu:
             st.error("--gpu starts an idle worker and cannot be used with --queue; use resume --gpu")
+        if a.queue and (a.writable_root or a.remove_writable_root):
+            st.error("writable root changes cannot be used with --queue; use resume to change access")
         if isinstance(a.watch, str):
             watch_value = a.watch
             try:
@@ -795,6 +820,8 @@ def main():
         job.mkdir(parents=True, exist_ok=True)
         state_path = job / "state.json"
         steer_path = None
+        roots = None
+        change_roots = a.command in ("resume", "steer") and bool(a.writable_root or a.remove_writable_root)
         if a.command == "steer":
             if (a.text is None) == (a.prompt_file is None):
                 raise RuntimeError("steer takes exactly one of <text> or --prompt-file")
@@ -809,8 +836,6 @@ def main():
                     state = load_state(job)
                     if state.get("retiredAt"):
                         raise RuntimeError(f"job is retired; run agent-bridge restore {a.job} first")
-                    if a.gpu:
-                        gpu.launcher(state)
                     if not a.queue:
                         try:
                             runner_fd = lock_runner(job)
@@ -824,6 +849,15 @@ def main():
                             f"GPU access changes at launch. Wait for {a.job} to become idle, then "
                             f"retry steer --gpu or run agent-bridge resume {a.job} --gpu."
                         )
+                    if change_roots:
+                        if runner_fd is None:
+                            raise RuntimeError(
+                                f"Writable roots change at launch. Wait for {a.job} to become idle, "
+                                "then retry."
+                            )
+                        roots = updated_writable_roots(state, a.writable_root, a.remove_writable_root)
+                    if a.gpu or (roots is not None and state.get("gpu")):
+                        gpu.launcher(state if roots is None else {**state, "writableRoots": roots})
                     if not a.gpu and (hint := gpu.resume_hint(state, a.job)):
                         print(hint, file=sys.stderr)
                         text = (f"[Bridge: If this task needs CUDA and /dev/dxg is missing, send URGENT to "
@@ -853,6 +887,10 @@ def main():
         resume = a.command in ("resume", "compact", "steer")
         if resume:
             state = load_state(job)
+            if a.command == "resume" and change_roots:
+                roots = updated_writable_roots(state, a.writable_root, a.remove_writable_root)
+            if roots is not None:
+                state["writableRoots"] = roots
             state.pop("runnerPid", None)
             if a.command in ("resume", "steer"):
                 state["autoAnswers"] = 0

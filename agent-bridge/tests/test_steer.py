@@ -197,6 +197,73 @@ def test_steer_gpu_rejects_changing_live_runner_before_queueing(job, monkeypatch
     assert core.load_state(job) == state
 
 
+@pytest.mark.parametrize("backend,key", [
+    ("codex", "threadId"), ("claude", "sessionId"), ("agy", "conversationId"), ("opencode", "sessionId"),
+])
+def test_resume_and_idle_steer_change_roots_in_the_same_session(job, monkeypatch, tmp_path, backend, key):
+    old, extra, alias = [tmp_path / name for name in ("old", "extra folder", "alias")]
+    old.mkdir()
+    extra.mkdir()
+    alias.symlink_to(extra, target_is_directory=True)
+    core.save(job / "state.json", {"backend": backend, key: "original", "sandbox": "workspace-write",
+                                   "cwd": str(job), "writableRoots": [str(job), str(old)]})
+    monkeypatch.setattr(cli.login, "current", lambda _: None)
+
+    def run(job, state, path, prompt, resume=False):
+        core.log(job, "test_roots", roots=state["writableRoots"], session=state[key], resume=resume)
+        deliver(job, state, path, prompt, resume)
+
+    monkeypatch.setattr(cli.BACKENDS[backend], "run", run)
+    monkeypatch.setattr(sys, "argv", [
+        "agent-bridge", "resume", "owner/job", "--writable-root", str(alias), "--writable-root", str(extra),
+    ])
+    cli.main()
+    # A grant can still be removed after the directory has gone away.
+    old.rmdir()
+    steer("follow up", "--remove-writable-root", str(old))
+    wait_idle(job)
+    launches = [event for event in cli.events(job) if event["kind"] == "test_roots"]
+    assert [event["roots"] for event in launches] == [
+        [str(job), str(old), str(extra)], [str(job), str(extra)]
+    ]
+    assert all(event["session"] == "original" and event["resume"] for event in launches)
+    assert core.load_state(job)["writableRoots"] == [str(job), str(extra)]
+    assert (job / "steer/sent/001.md").read_text().endswith("follow up\n")
+
+
+@pytest.mark.parametrize("condition,flag,expected", [
+    ("live", "--writable-root", "change at launch"),
+    ("queued", "--remove-writable-root", "cannot be used with --queue"),
+    ("read-only", "--writable-root", "require workspace-write"),
+    ("missing", "--writable-root", "not an existing directory"),
+    ("cwd", "--remove-writable-root", "working directory is always writable"),
+    ("conflict", "--writable-root", "cannot add and remove the same writable root"),
+])
+def test_invalid_writable_root_steer_keeps_state_and_queue(job, tmp_path, capsys, condition, flag, expected):
+    path = tmp_path / "extra"
+    if condition != "missing":
+        path.mkdir()
+    state = core.load_state(job)
+    state.update({"sandbox": "read-only" if condition == "read-only" else "workspace-write",
+                  "cwd": str(job), "writableRoots": [str(job)]})
+    core.save(job / "state.json", state)
+    flags = [flag, str(job if condition == "cwd" else path)]
+    if condition == "queued":
+        flags.append("--queue")
+    if condition == "conflict":
+        flags.extend(("--remove-writable-root", str(path)))
+    fd = core.lock_runner(job) if condition == "live" else None
+    try:
+        with pytest.raises(SystemExit):
+            steer("follow up", *flags)
+    finally:
+        if fd is not None:
+            os.close(fd)
+    assert expected in capsys.readouterr().err
+    assert core.load_state(job) == state
+    assert not (job / "steer").exists()
+
+
 def test_steer_without_gpu_guides_root_and_existing_worker(job, monkeypatch, capsys):
     state = core.load_state(job)
     state["sandbox"] = "workspace-write"
