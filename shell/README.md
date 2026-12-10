@@ -118,8 +118,10 @@ directory-return function. `.bashrc` and `.zshrc` own only their shell's
 interactive behavior. Login setup follows the shells' native startup order:
 `.bash_profile` reads `.profile`, while Zsh reads `.zprofile`.
 
-Inherited Windows/WSL and virtual-environment paths remain in PATH. Local paths
-are added once; startup does not change directory or print greetings. The
+Inherited Windows/WSL and virtual-environment paths remain in PATH. Neovim
+manages its Mason tools inside the editor. Shell startup removes an inherited
+Mason entry so editor-installed tools cannot override command-line tools.
+Startup adds local paths once and stays silent in the current directory. The
 installed autocomplete plugin owns Zsh's `compinit`; `.zshenv` prevents Ubuntu's
 global duplicate initialization. Syntax highlighting loads after the first
 prompt's deferred autocomplete widget setup through a one-shot Zsh `precmd`

@@ -18,6 +18,16 @@ esac
 [ ! -r "$HOME/.cargo/env" ] || . "$HOME/.cargo/env"
 [ ! -r "$HOME/.cuda_paths" ] || . "$HOME/.cuda_paths"
 
+# Neovim manages its own Mason tools. Drop inherited copies of its bin path.
+_dotfiles_mason_bin="$HOME/.local/share/nvim/mason/bin"
+_dotfiles_path=":${PATH-}:"
+while [ "${_dotfiles_path#*:"$_dotfiles_mason_bin":}" != "$_dotfiles_path" ]; do
+    _dotfiles_path="${_dotfiles_path%%:"$_dotfiles_mason_bin":*}:${_dotfiles_path#*:"$_dotfiles_mason_bin":}"
+done
+PATH="${_dotfiles_path#:}"
+PATH="${PATH%:}"
+unset _dotfiles_path _dotfiles_mason_bin
+
 _dotfiles_prepend_path() {
     [ -d "$1" ] || return 0
     case ":${PATH-}:" in
@@ -28,7 +38,6 @@ _dotfiles_prepend_path() {
 
 for dotfiles_directory in \
     "$HOME/.npm-global/bin" \
-    "$HOME/.local/share/nvim/mason/bin" \
     "$HOME/.opencode/bin" \
     "$HOME/lib/oracle-cli/bin" \
     "$HOME/bin" \

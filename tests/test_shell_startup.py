@@ -23,6 +23,7 @@ shell_expected_pwd=$PWD
 shell_original_path=$PATH
 shell_original_node_options=${NODE_OPTIONS-}
 case ":$PATH:" in *:"$DOTFILES_TEST_SENTINEL":*) ;; *) exit 21 ;; esac
+case ":$PATH:" in *:"$HOME/.local/share/nvim/mason/bin":*) exit 40 ;; esac
 command -v node >/dev/null || exit 22
 command -v ranger >/dev/null || exit 23
 command -v rtk >/dev/null || exit 24
@@ -49,7 +50,10 @@ for shell in ("bash", "zsh"):
     environment["ZDOTDIR"] = str(shell_root)
     environment["DOTFILES_TEST_RC"] = str(rc)
     environment["DOTFILES_TEST_SENTINEL"] = "/tmp/dotfiles-inherited-path"
-    environment["PATH"] += ":" + environment["DOTFILES_TEST_SENTINEL"]
+    mason = Path.home() / ".local/share/nvim/mason/bin"
+    environment["PATH"] = ":".join(
+        (str(mason), environment["PATH"], environment["DOTFILES_TEST_SENTINEL"], str(mason))
+    )
     environment["TERM"] = "xterm-256color"
     args = [shell]
     if shell == "bash":
