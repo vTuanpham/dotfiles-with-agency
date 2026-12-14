@@ -15,7 +15,7 @@ agent-bridge message whoami
 agent-bridge message list
 agent-bridge message send codex:NATIVE_ID --text 'Can you check the shared file?'
 agent-bridge message send claude:NATIVE_ID --text-file question.txt
-agent-bridge message register  # from the current agy session's command tool
+agent-bridge message register  # manual recovery inside an AGY command tool
 ```
 
 Use the exact `HARNESS:SESSION_ID` from the other agent, native discovery or a
@@ -28,7 +28,7 @@ Each session row includes `cwd`, the working directory reported by its harness, 
 `null` if unavailable. Standalone AGY reports the directory from its most recent
 registration. Run `message register` again to refresh it after changing projects.
 Claude discovery verifies native process start time and peer socket ownership.
-OpenCode lists active sessions. AGY lists live Inbox-owned ACP roots alongside
+OpenCode lists active sessions and open idle root tabs. AGY lists live Inbox-owned ACP roots alongside
 registered terminals. Terminal connections are checked before sending.
 Unavailable inventories are explicit, not empty success.
 `sessions` still exports only managed Bridge workers.
@@ -97,7 +97,12 @@ An unverified exact recipient can also mean the sandbox cannot see its process
 or socket. Compare `agent-bridge message list` in an authorized host context
 using the same Claude config before concluding the recipient is offline.
 OpenCode uses its existing private `XDG_STATE_HOME/opencode/service.json` and
-verifies its loopback URL, version and process before any send.
+verifies its loopback URL, version and process before any send. The
+[TUI plugin](https://opencode.ai/docs/build/plugins/cli/) publishes open session
+IDs, the service PID and terminal birth ticks to a private file per terminal.
+Bridge checks the live process, service and session metadata before listing idle
+tabs. Closing the terminal removes the file. Dead processes and reused PIDs
+are ignored. Remote and standalone servers are outside local tab discovery.
 Its direct messaging adapter addresses sessions on that service; a standalone
 Bridge worker has its own server and keeps the existing worker/steer workflow.
 Message delivery never selects or changes the recipient's model. For a native
@@ -110,26 +115,25 @@ with transport `agy-inbox-acp`. A live Inbox root takes precedence over a saved
 terminal binding. A private local socket forwards peer text on the connection
 Inbox already owns. ACP represents it as a prompt with the Bridge sender header.
 Bridge only addresses loaded roots, and a lost receipt never triggers a second
-send. When the socket is inaccessible, an explicitly registered terminal can
+send. When the socket is inaccessible, a registered terminal can
 still use its own native route. The socket is opened by `agent-inbox serve`.
 If Inbox uses a custom state directory, set `AGENT_INBOX_HOME` to that directory
 when running Bridge.
 
-To receive messages in a standalone agy terminal, run `agent-bridge message register` through its native
-`run_command` tool, which exports the conversation's API environment. On AGY CLI
-1.5.17, startup hooks, MCP processes, status lines and interactive `!` commands
-start without that connection. An idle resume exposes the conversation ID to
-the status line, which cannot resolve the connection from the ID. If the tool's PATH omits Bridge, use
-`~/.local/bin/agent-bridge message register`. Only the exact conversation address and its local
-`ANTIGRAVITY_LS_ADDRESS`/`ANTIGRAVITY_CSRF_TOKEN` connection binding are stored, with
-owner-only permissions under `$AGENT_BRIDGE_HOME/messages`. These credentials
-never appear in discovery, receipts or the public repository. After a resume,
-an outgoing Bridge message can refresh an existing registration from that agy
-session's live environment. If an incoming send reports connection refused or
-an unauthenticated binding, run `agent-bridge message register` again in the
-recipient session. Discovery lists registrations. The metadata check at send
-time verifies reachability and stops delivery if it fails. Agentapi failures
-show the native status code when available and omit raw output.
+For standalone AGY the [PreToolUse hook](https://antigravity.google/docs/hooks/#pretooluse)
+prepends registration to the first approved `run_command` of a root conversation
+in each terminal process. AGY CLI 1.5.30 supplies the native connection inside
+that command. Opening an idle terminal or resuming without running a command
+does not supply it. The original command remains subject to native permission
+checks. Managed workers and child conversations skip registration.
+
+The address, cwd, process identity and loopback connection are stored under
+`$AGENT_BRIDGE_HOME/messages` with owner-only permissions. Discovery ignores dead
+automatic registrations. The native metadata check runs before delivery and
+stops it on failure. Credentials never appear in discovery or receipts.
+For manual recovery run `~/.local/bin/agent-bridge message register` in the
+recipient's native command tool. To disable automatic registration, set
+`"agent-bridge-registration": {"enabled": false}` in your local AGY hooks.
 
 Other host tools can import `agent_bridge.messages.identity`, `sessions` and
 `send(target, text)`. `send` returns a version 1 receipt containing `id`, `sender`,

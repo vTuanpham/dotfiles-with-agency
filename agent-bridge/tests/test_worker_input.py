@@ -31,6 +31,7 @@ def test_input_cli_answers_claude_request_without_creating_another_turn(job, mon
     cli.main()
     shown = json.loads(capsys.readouterr().out)[0]
     assert shown["actions"] == ["--answer", "--deny"]
+    assert 0 < shown["remainingSeconds"] <= worker_input.TIMEOUT
     identifier = shown["request"]["id"]
     assert identifier != request["request_id"]
     answer = {"Pick a strategy": "Quick"}
@@ -110,7 +111,14 @@ def test_agy_only_offers_safe_one_time_approval(tool, deny, kind, expected):
     }) == expected
 
 
-def test_agy_replies_to_the_native_request_on_the_same_connection(job, monkeypatch):
+def test_agy_never_treats_a_command_subject_as_a_read():
+    params = {"toolCall": {"kind": "read"}, "options": [{"kind": "allow_once", "optionId": "yes"}]}
+    assert agy_acp.read_approval({}, {**params, "subject": {"type": "command"}}) is None
+    assert agy_acp.read_approval({}, {**params, "toolCall": {"kind": "read", "name": "run_command"}}) is None
+
+
+@pytest.mark.parametrize("id_only", [True, False])
+def test_agy_replies_to_the_native_request_on_the_same_connection(job, monkeypatch, id_only):
     state = {"backend": "agy", "sandbox": "workspace-write", "cwd": str(job)}
     path = job / "state.json"
     core.save(path, state)
@@ -132,11 +140,17 @@ def test_agy_replies_to_the_native_request_on_the_same_connection(job, monkeypat
         def send(self, message):
             calls.append(message)
             if message.get("method") == "session/prompt":
+                tool = {"toolCallId": "fixture", "kind": "read", "title": "Read a fixture",
+                        "rawInput": {"Path": "fixture"}}
+                if id_only:
+                    self.events.append({"method": "session/update", "params": {"sessionId": "agy-session",
+                                        "update": {"sessionUpdate": "tool_call", **tool}}})
+                    tool = {"toolCallId": "fixture"}
                 self.events.append({"id": 9, "method": "session/request_permission", "params": {
                     "sessionId": "agy-session", "options": [
                         {"kind": "allow_once", "optionId": "native-choice"},
                         {"kind": "reject_once", "optionId": "deny"},
-                    ], "toolCall": {"kind": "read", "title": "Read a fixture"},
+                    ], "toolCall": tool,
                 }})
             elif message.get("id") == 9:
                 self.replied = True
@@ -145,6 +159,7 @@ def test_agy_replies_to_the_native_request_on_the_same_connection(job, monkeypat
         def read(self, _):
             assert not self.replied
             pending = json.loads((job / worker_input.FILE).read_text())["pending"]
+            assert next(iter(pending.values()))["request"]["rawInput"] == {"Path": "fixture"}
             worker_input.control(job, next(iter(pending)), "once", None)
             return None
 

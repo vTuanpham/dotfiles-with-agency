@@ -39,6 +39,7 @@ class InstallTests(unittest.TestCase):
                          ".claude/hooks/resource-context.py",
                          ".local/bin/agent-desktop",
                          ".config/opencode/plugins/agent-process-guard.js",
+                         ".config/opencode/bridge-tabs",
                          ".config/systemd/user/agent-lab-gc.timer",
                          ".config/systemd/user/agent-lab-gc.service"):
                 link = Path(tmp) / name
@@ -227,7 +228,9 @@ class InstallTests(unittest.TestCase):
             self.assertIn("run_command", first.decode())
             self.assertEqual(install(home, "--apply", "hooks").returncode, 0)
             self.assertEqual(live.read_bytes(), first)
-            local = {"mine": {"Stop": []}, "agent-process-guard": {"enabled": False}}
+            self.assertIn("agent-bridge-registration", json.loads(first))
+            local = {"mine": {"Stop": []}, "agent-process-guard": {"enabled": False},
+                     "agent-bridge-registration": {"enabled": False}}
             live.write_text(json.dumps(local))
             self.assertEqual(install(home, "--apply", "hooks").returncode, 0)
             self.assertEqual(json.loads(live.read_text()), local)
@@ -236,6 +239,16 @@ class InstallTests(unittest.TestCase):
             self.assertEqual(json.loads(live.read_text())["mine"], {"Stop": []})
             backups = list((home / ".local/state/backups/dotfiles-with-agency").glob("*/.gemini/config/hooks.json"))
             self.assertEqual(len(backups), 1)
+
+    def test_opencode_cli_plugins_are_merged_once(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            live = Path(tmp) / ".config/opencode/cli.json"
+            live.parent.mkdir(parents=True)
+            live.write_text(json.dumps({"plugins": ["./mine"], "animations": False}))
+            for _ in range(2):
+                self.assertEqual(install(tmp, "--apply", "hooks").returncode, 0)
+                self.assertEqual(json.loads(live.read_text()),
+                                 {"plugins": ["./mine", "./bridge-tabs"], "animations": False})
 
     def test_the_cron_line_is_a_valid_five_field_entry(self):
         line = re.search(r"local line='([^']+)'", script.read_text()).group(1)

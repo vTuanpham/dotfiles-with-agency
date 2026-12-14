@@ -1,0 +1,5 @@
+{
+  "name": "agent-bridge-tabs",
+  "type": "module",
+  "exports": { "./tui": "./tui.js" }
+}

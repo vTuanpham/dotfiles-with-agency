@@ -28,8 +28,7 @@ from .core import (
 class Rpc(CodexRpc):
     def __init__(self, job, state):
         home = Path(job) / "home"
-        if state["sandbox"] == "read-only":
-            agy.prepare_read_only_hooks(home, state.get("allow", []))
+        agy.prepare_permissions(home, state)
         self.err = (Path(job) / "agy.stderr.log").open("a", encoding="utf-8")
         command = ["agy", "acp", "--sandbox", "--disable-telemetry"]
         if state["sandbox"] == "workspace-write":
@@ -105,9 +104,14 @@ def reject(rpc, event, job):
         outcome = ({"outcome": "selected", "optionId": option}
                    if option is not None else {"outcome": "cancelled"})
         rpc.send({"id": event["id"], "result": {"outcome": outcome}})
-        log(job, "permission_denied", level="urgent",
-            message=("AGY requested approval; Bridge declined the action. "
-                     "Inspect its native permission settings."))
+        tool = params.get("toolCall")
+        kind = tool.get("kind") if isinstance(tool, dict) else None
+        hint = {
+            "execute": "Use native file tools or have the coordinator run the command.",
+            "edit": "Check the writable roots before resuming.",
+            "read": "Check deny rules and the requested path.",
+        }.get(str(kind), "Check native permissions.")
+        log(job, "permission_denied", level="urgent", message=f"AGY approval declined. {hint}")
     elif method in {"session/request_elicitation", "elicitation/create"}:
         rpc.send({"id": event["id"], "result": {"action": "decline"}})
         log(job, "question", level="urgent", message="AGY requested input; resume with an answer")
@@ -117,7 +121,9 @@ def reject(rpc, event, job):
 
 def read_approval(state, params):
     # ACP's allow_once says nothing about sandbox scope. AGY can bypass its deny rules after approval.
-    if state.get("deny") or (params.get("toolCall") or {}).get("kind") != "read":
+    tool = params.get("toolCall")
+    if (state.get("deny") or params.get("subject") or not isinstance(tool, dict)
+            or tool.get("kind") != "read" or tool.get("name") not in (None, "read_file", "view_file")):
         return None
     choices = [option["optionId"] for option in params.get("options") or []
                if isinstance(option, dict) and option.get("kind") == "allow_once"
@@ -219,6 +225,7 @@ def run(job, state, path, prompt, resume=False, compact=False):
     inputs = worker_input.Requests(job)
     session = None
     pending, texts, echo, awaiting_echo = {}, [], "", {}
+    active_tools = {}
     queue_dir = job / "steer"
     queue_dir.mkdir(exist_ok=True)
     try:
@@ -280,7 +287,12 @@ def run(job, state, path, prompt, resume=False, compact=False):
             reason = "stopped"
             return
         if prompt:
-            send(prompt if resume else f"{MESSAGING_RULE}\n\n{agy.AGY_RULE}\n\n---\n\n{prompt}")
+            if not resume:
+                rules = agy.AGY_RULE
+                if state.get("sandbox") == "read-only":
+                    rules += " This job is read-only. Use read_file and ask the coordinator for shell checks."
+                prompt = f"{MESSAGING_RULE}\n\n{rules}\n\n---\n\n{prompt}"
+            send(prompt)
         cancelling = False
         while True:
             if (job / "stop").exists():
@@ -323,10 +335,17 @@ def run(job, state, path, prompt, resume=False, compact=False):
                 if request_session is not None and request_session != session:
                     raise ValueError("AGY ACP request belongs to another session")
                 method = event["method"]
+                if method == "session/request_permission":
+                    # ACP can reference an earlier tool call by ID alone.
+                    tool = params.get("toolCall")
+                    if isinstance(tool, dict) and set(tool) == {"toolCallId"}:
+                        identifier = tool["toolCallId"]
+                        if isinstance(identifier, str) and identifier in active_tools:
+                            params["toolCall"] = active_tools[identifier]
                 if (method == "session/request_permission" and request_session == session
                         and (option := read_approval(state, params)) is not None):
                     tool = params.get("toolCall") or {}
-                    details = {key: tool[key] for key in ("title", "kind", "locations", "rawInput")
+                    details = {key: tool[key] for key in ("name", "title", "kind", "locations", "rawInput")
                                if key in tool}
                     inputs.add(event["id"], "permission", details, ["once", "reject"],
                                lambda action, answer, request=event, choice=option:
@@ -381,17 +400,28 @@ def run(job, state, path, prompt, resume=False, compact=False):
                     texts.append(text)
                 elif kind in {"tool_call", "tool_call_update"}:
                     status = update.get("status")
+                    tool_id = update.get("toolCallId")
+                    if isinstance(tool_id, str) and tool_id:
+                        if status in {"completed", "failed", "cancelled"}:
+                            active_tools.pop(tool_id, None)
+                        elif kind == "tool_call" or tool_id in active_tools:
+                            if kind == "tool_call":
+                                active_tools[tool_id] = {}
+                            for key in ("name", "title", "kind", "locations", "rawInput"):
+                                if key in update:
+                                    active_tools[tool_id][key] = update[key]
                     if kind == "tool_call":
                         flush_message(job, texts)
                         log(job, "command_start", tool=update.get("title") or "tool",
                             stepId=update.get("toolCallId"))
-                    if status in {"completed", "failed"}:
+                    if status in {"completed", "failed", "cancelled"}:
                         log(job, "command_end", status=status, stepId=update.get("toolCallId"))
             elif event.get("id") in pending:
                 identifier = event["id"]
                 filename = pending.pop(identifier)
                 if not pending:
                     inputs.clear()
+                    active_tools.clear()
                 if identifier == next(iter(awaiting_echo), None):
                     echo = ""
                 awaiting = awaiting_echo.pop(identifier, None) is not None

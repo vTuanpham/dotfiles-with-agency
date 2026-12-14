@@ -47,7 +47,8 @@ pgrep -A -f 'python worker.py'   # full command, excluding the invoking ancestry
 kill -TERM "$owned_pid"         # verify the PID belongs to the intended task first
 ```
 
-The guard uses the installed `shfmt` parser, not regex matching over shell text.
+The guard uses the installed `shfmt` parser. Ubuntu's 3.4.3 package omits the
+outer file tag, so the guard also recognizes its standard-input statement list.
 Chains, loops, substitutions and common static wrappers are inspected. Quoted
 examples and log searches remain data. Dynamic commands and externally read scripts
 are outside this mistake guard; it is not a sandbox or authorization boundary.

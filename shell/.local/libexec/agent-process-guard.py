@@ -145,7 +145,11 @@ def inspect(command, depth=0):
         return ("Process-match guard could not parse this shell syntax; "
                 "use a native handle or explicit owned PID.")
     tree = json.loads(parsed.stdout)
-    if not isinstance(tree, dict) or tree.get("Type") != "File":
+    # Ubuntu's shfmt 3.4.3 tags commands and words but omits the outer File tag.
+    if not isinstance(tree, dict) or not (tree.get("Type") == "File" or (
+        "Type" not in tree and tree.get("Name") == "<standard input>"
+        and isinstance(tree.get("Stmts"), list) and isinstance(tree.get("Last"), list)
+    )):
         raise ValueError("unsupported shell AST")
     for argv in calls(tree):
         words = unwrap(argv)

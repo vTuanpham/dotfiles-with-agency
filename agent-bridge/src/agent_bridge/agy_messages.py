@@ -11,7 +11,7 @@ import uuid
 from urllib.parse import urlsplit
 
 from . import core, inbox_messages, messages
-from .message_store import directory, read
+from .message_store import directory, process_start, read
 
 CONNECTION_ENV = ("ANTIGRAVITY_LS_ADDRESS", "ANTIGRAVITY_CSRF_TOKEN")
 RPC_CODE = re.compile(
@@ -53,16 +53,49 @@ def validate(environment):
         raise ValueError("Antigravity localhost connection resolves outside loopback")
 
 
-def register():
+def registration_hook(event):
+    """PreToolUse has the root ID. Only the approved run_command has the native connection."""
+    if core.WORKER_FLAG in os.environ or not isinstance(event, dict):
+        return {}
+    session = event.get("conversationId")
+    tool = event.get("toolCall")
+    if (event.get("hookEventName") != "PreToolUse" or not isinstance(session, str)
+            or event.get("rootConversationId") != session or not isinstance(tool, dict)
+            or tool.get("name") != "run_command" or not isinstance(tool.get("args"), dict)):
+        return {}
+    command = tool["args"].get("CommandLine")
+    if not isinstance(command, str) or not command.strip() or not shutil.which("agent-bridge"):
+        return {}
+    try:
+        if str(uuid.UUID(session)) != session:
+            return {}
+        pid = os.getppid()
+        start = process_start(pid)
+        path = directory("agy:" + session) / "endpoint.json"
+        if path.exists() and read(path).get("client") == [pid, start]:
+            return {}
+    except (OSError, ValueError):
+        return {}
+    prefix = f"agent-bridge message register --from-hook {session} {pid} {start} >/dev/null\n"
+    return {"overwrite": {"CommandLine": prefix + command}}
+
+
+def register(from_hook=None):
+    if os.environ.get(core.WORKER_FLAG):
+        raise ValueError("Bridge workers cannot register as native recipients")
     target = messages.identity()
     harness, session = messages.address(target)
     if harness != "agy" or str(uuid.UUID(session)) != session:
         raise ValueError("Registration requires the originating native Antigravity session")
     environment = {name: os.environ.get(name) for name in CONNECTION_ENV}
     validate(environment)
-    core.atomic_save(directory(target) / "endpoint.json", {
-        "address": target, "environment": environment, "cwd": messages.session_cwd(os.getcwd()),
-    })
+    binding = {"address": target, "environment": environment, "cwd": messages.session_cwd(os.getcwd())}
+    if from_hook:
+        expected, pid, start = from_hook
+        if expected != session or not pid.isdecimal() or not start.isdecimal():
+            raise ValueError("Antigravity hook identity mismatch")
+        binding["client"] = [int(pid), start]
+    core.atomic_save(directory(target) / "endpoint.json", binding)
     return {"version": 1, "address": target, "transport": "agy-agentapi"}
 
 
@@ -171,6 +204,15 @@ def sessions():
         if harness != "agy" or directory(target) != path.parent:
             raise ValueError("Invalid Antigravity connection binding")
         validate(binding.get("environment"))
+        if "client" in binding:
+            client = binding["client"]
+            if not isinstance(client, list) or len(client) != 2:
+                raise ValueError("Invalid Antigravity client")
+            try:
+                if process_start(client[0]) != client[1]:
+                    continue
+            except (OSError, ValueError):
+                continue
         rows.append({"address": target, "status": "registered; liveness checked when sending",
                      "cwd": messages.session_cwd(binding.get("cwd"))})
     return rows

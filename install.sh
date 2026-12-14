@@ -152,6 +152,7 @@ LINKS=(
   "shell/.config/shell/env.sh .config/shell/env.sh"
   "shell/.local/libexec/agent-process-guard.py .local/libexec/agent-process-guard.py"
   "opencode/.config/opencode/plugins/agent-process-guard.js .config/opencode/plugins/agent-process-guard.js"
+  "opencode/bridge-tabs .config/opencode/bridge-tabs"
   "starship/.config/starship.toml .config/starship.toml"
   "agents/.config/agents/AGENTS.md .config/agents/AGENTS.md"
   "agents/.agents/skills/agent-baton .agents/skills/agent-baton"
@@ -278,6 +279,9 @@ merge_hooks() { # merge_hooks <snapshot in the repo> <live file under $HOME>
     else
       merged=$(jq . "$snap")
     fi
+  elif [[ ${3:-} == plugins ]]; then
+    if [[ ! -f $live ]]; then say "  ~/$2 is missing: the snapshots step copies it"; return 0; fi
+    merged=$(jq --slurpfile s "$snap" '.plugins = ((.plugins // []) as $old | $old + ($s[0].plugins - $old))' "$live")
   else
     if [[ ! -f $live ]]; then say "  ~/$2 is missing: the snapshots step copies it"; return 0; fi
     local migrate='.' rtk_command=''
@@ -320,6 +324,7 @@ step_hooks() {
   merge_hooks claude/.claude/settings.json .claude/settings.json
   merge_hooks codex/.codex/hooks.json .codex/hooks.json
   merge_hooks gemini/.gemini/config/hooks.json .gemini/config/hooks.json named
+  merge_hooks opencode/.config/opencode/cli.json .config/opencode/cli.json plugins
   say "  Codex asks you to trust new hooks: open it and run /hooks"
 }
 

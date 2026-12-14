@@ -7,7 +7,7 @@ import os
 from pathlib import Path
 from urllib.parse import quote, urlsplit
 
-from .message_store import read
+from .message_store import process_start, read
 from .messages import envelope, session_cwd
 
 SERVICE_VERSIONS = ("2.2.6", "2.5.1")
@@ -16,7 +16,8 @@ SERVICE_VERSIONS = ("2.2.6", "2.5.1")
 class Connection:
     def __init__(self):
         state = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state"))
-        data = read(state / "opencode/service.json")
+        self.directory = state / "opencode"
+        data = read(self.directory / "service.json")
         if not isinstance(data.get("url"), str):
             raise ValueError("Invalid native OpenCode service URL")
         parsed = urlsplit(data.get("url", ""))
@@ -49,6 +50,22 @@ class Connection:
             or health["pid"] != data["pid"]
         ):
             raise ValueError("OpenCode service identity changed")
+        self.pid = health["pid"]
+
+    def tabs(self):
+        for path in self.directory.glob("bridge-tabs-*.json"):
+            try:
+                pid = int(path.stem.removeprefix("bridge-tabs-"))
+                record = read(path)
+                if record.get("server") != self.pid or record.get("start") != process_start(pid):
+                    continue
+                ids = record.get("sessions")
+                if isinstance(ids, list):
+                    for session in ids:
+                        session_path(session)
+                        yield session
+            except (OSError, ValueError):
+                continue
 
     def call(self, method, path, body=None):
         connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=8)
@@ -71,11 +88,16 @@ class Connection:
 
 
 def session_path(session):
-    if not session.startswith("ses_") or any(
+    if not isinstance(session, str) or not session.startswith("ses_") or len(session) <= 4 or any(
         not (char.isascii() and (char.isalnum() or char in "_-")) for char in session
     ):
         raise ValueError("Invalid native OpenCode session ID")
     return "/api/session/" + quote(session, safe="")
+
+
+def root(info, session):
+    return (isinstance(info, dict) and info.get("id") == session and not info.get("parentID")
+            and isinstance(info.get("time"), dict) and "archived" not in info["time"])
 
 
 def send(packet):
@@ -83,13 +105,8 @@ def send(packet):
     path = session_path(session)
     api = Connection()
     info = api.call("GET", path).get("data")
-    if (
-        not isinstance(info, dict)
-        or info.get("id") != session
-        or not isinstance(info.get("time"), dict)
-        or "archived" in info["time"]
-    ):
-        raise RuntimeError("OpenCode recipient is missing or archived")
+    if not root(info, session):
+        raise RuntimeError("OpenCode recipient is missing, archived or a child session")
     body = {
         "text": envelope(packet),
         "description": "Agent Bridge peer message",
@@ -124,11 +141,12 @@ def sessions():
         raise RuntimeError("Invalid OpenCode active session inventory")
     rows = []
     metadata_available = True
-    for session, value in data.items():
+    for session in [*data, *sorted(set(api.tabs()) - data.keys())]:
         path = session_path(session)
-        if not isinstance(value, dict) or value.get("type") != "running":
+        active = session in data
+        if active and (not isinstance(data[session], dict) or data[session].get("type") != "running"):
             raise RuntimeError("Unsupported OpenCode active session state")
-        cwd = None
+        info = None
         if metadata_available:
             try:
                 info = api.call("GET", path).get("data")
@@ -136,10 +154,12 @@ def sessions():
                 metadata_available = False
             except (ValueError, RuntimeError):
                 pass  # A session can disappear between inventory and metadata reads.
-            else:
-                if isinstance(info, dict) and info.get("id") == session:
-                    location = info.get("location")
-                    if isinstance(location, dict):
-                        cwd = session_cwd(location.get("directory"))
-        rows.append({"address": "opencode:" + session, "status": "active", "cwd": cwd})
+        if info is None and active:
+            cwd = None
+        elif root(info, session):
+            location = info.get("location")
+            cwd = session_cwd(location.get("directory")) if isinstance(location, dict) else None
+        else:
+            continue
+        rows.append({"address": "opencode:" + session, "status": "active" if active else "idle", "cwd": cwd})
     return rows

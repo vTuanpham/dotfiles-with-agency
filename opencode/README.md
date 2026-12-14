@@ -1,6 +1,6 @@
 # opencode
 
-[← Packages](../README.md#packages) · **Snapshot + live** · `./install.sh --apply snapshots links`
+[← Packages](../README.md#packages) · **Snapshot + live + merged plugins** · `./install.sh --apply snapshots links hooks`
 
 OpenCode's user config under `~/.config/opencode`.
 
@@ -9,6 +9,9 @@ the inbox adapter's verified protocol.
 
 - `AGENTS.md`: **live**, appendable OpenCode preferences.
 - `cli.json`: interface preferences (word-wrapped diffs, no sidebar). A snapshot.
+- `bridge-tabs/`: **live** TUI plugin for [Bridge discovery](../agent-bridge/src/agent_bridge/guide/messages.md#setup-and-import-api).
+  The hooks step adds its entry to `cli.json` alongside existing plugins. Reopen
+  the local terminal to make idle root tabs visible. No prompt is required.
 - `opencode.jsonc`: loads shared instructions via the native
   [`instructions` field](https://opencode.ai/docs/rules/#custom-instructions).
   No model or provider is pinned here. A snapshot.

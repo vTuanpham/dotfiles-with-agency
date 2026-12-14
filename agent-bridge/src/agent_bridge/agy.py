@@ -2,6 +2,7 @@ import json
 import shlex
 import shutil
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -15,7 +16,8 @@ from .core import (
 )
 
 TOKEN = Path(".gemini/antigravity-cli/antigravity-oauth-token")
-READ_ALL = ["read_file(/)"]  # a directory target is recursive: reads anywhere, like a codex sandbox
+FILE_TOOLS = ["write_file", "edit_file", "write_to_file", "replace_file_content",
+              "multi_replace_file_content"]
 BURN_WINDOW = 60  # seconds per transcript sample
 BURN_WINDOWS = 3  # consecutive windows of model requests the stream never showed before the urgent report
 # agy caps a foreground command at 10 s (run_command's WaitMsBeforeAsync schema) and has no blocking wait for
@@ -99,30 +101,28 @@ def build_home(job, state):
         else:
             link(entry, gem / "config" / entry.name)
     set_auth(job, state, state["account"])
-    roots = state["writableRoots"]
-    perms = (
-        {
-            "allow": [*(f"write_file({r})" for r in roots), "command(*)", *READ_ALL, *state.get("allow", [])],
-            "deny": state.get("deny", []),
-        }
-        if state["sandbox"] == "workspace-write"
-        else {
-            "allow": [*READ_ALL, *state.get("allow", [])],
-            "deny": ["write_file(*)", *state.get("deny", [])],
-        }
-    )
-    (cli / "settings.json").write_text(
-        json.dumps(
-            {"colorScheme": "dark", "trustedWorkspaces": [state["cwd"]], "permissions": perms}, indent=2
-        )
-        + "\n",
-        encoding="utf-8",
-    )
-    (cli / "settings.json").chmod(0o600)
     return home
 
 
-def prepare_read_only_hooks(home, allow):
+def prepare_permissions(home, state):
+    # Resume can add or revoke a root. Update the private native rules alongside --add-dir.
+    write = state["sandbox"] == "workspace-write"
+    roots = state["writableRoots"] if write else []
+    allow = state.get("allow", [])
+    grants = [f"write_file({root})" for root in roots]
+    if write:
+        grants.append("command(*)")
+    settings = home / ".gemini/antigravity-cli/settings.json"
+    settings.parent.mkdir(parents=True, exist_ok=True)
+    config = json.loads(settings.read_text()) if settings.exists() else {"colorScheme": "dark"}
+    permissions = config.setdefault("permissions", {})
+    permissions["allow"] = [*grants, "read_file(*)", *allow]
+    permissions["deny"] = list(state.get("deny", []))
+    if not write:
+        permissions["deny"].append("write_file(*)")
+    config["trustedWorkspaces"] = [state["cwd"]]
+    atomic_save(settings, config)
+
     path = home / ".gemini/config/hooks.json"
     try:
         hooks = json.loads(path.read_text(encoding="utf-8"))
@@ -131,19 +131,24 @@ def prepare_read_only_hooks(home, allow):
     if not isinstance(hooks, dict):
         raise ValueError("AGY hooks.json must be a JSON object")
     # Refuse before ACP approval, where rejecting the same action ends the whole turn.
-    response = shlex.quote(json.dumps({
-        "decision": "deny",
-        "reason": "This Bridge job is read-only. Use native file reads and search.",
-    }))
-    tools = ["write_file", "write_to_file", "replace_file_content", "multi_replace_file_content"]
-    if not any(rule.startswith("command(") for rule in allow):
-        tools.append("run_command")
+    tools = FILE_TOOLS.copy()
+    if write:
+        extra = [rule.removeprefix("write_file(")[:-1] for rule in allow
+                 if rule.startswith("write_file(") and rule.endswith(")")]
+        command = shlex.join([sys.executable, "-I", str(Path(__file__).with_name("agy_write.py")),
+                              state["cwd"], *roots, *extra])
+    else:
+        if not any(rule.startswith("command(") for rule in allow):
+            tools.append("run_command")
+        response = json.dumps({"decision": "deny", "reason": "Read-only job. Use native file reads."})
+        command = f"printf '%s\\n' {shlex.quote(response)}"
     hook = {"PreToolUse": [{
         "matcher": f"^({'|'.join(tools)})$",
-        "hooks": [{"type": "command", "command": f"printf '%s\\n' {response}"}],
+        "hooks": [{"type": "command", "command": command}],
     }]}
-    name = "agent-bridge-read-only"
-    if path.is_symlink() or hooks.get(name) != hook:
+    name = "agent-bridge-workspace" if write else "agent-bridge-read-only"
+    stale = hooks.pop("agent-bridge-read-only" if write else "agent-bridge-workspace", None)
+    if path.is_symlink() or stale or hooks.get(name) != hook:
         hooks[name] = hook
         path.parent.mkdir(parents=True, exist_ok=True)
         atomic_save(path, hooks)

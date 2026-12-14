@@ -1,7 +1,7 @@
 import json
 import re
 
-from agent_bridge import agy
+from agent_bridge import agy, agy_write
 
 
 def test_resume_uses_current_cli_account(tmp_path, monkeypatch):
@@ -59,21 +59,59 @@ def test_read_only_hooks_keep_user_hooks_and_explicit_command_rules(tmp_path):
     path.parent.mkdir(parents=True)
     path.symlink_to(original)
 
-    agy.prepare_read_only_hooks(tmp_path, [])
+    state = {"sandbox": "read-only", "cwd": str(tmp_path)}
+    agy.prepare_permissions(tmp_path, state)
     assert not path.is_symlink()
     hooks = json.loads(path.read_text())
     assert hooks["existing"] == user_hook["existing"]
     matcher = hooks["agent-bridge-read-only"]["PreToolUse"][0]["matcher"]
     assert re.fullmatch(matcher, "run_command")
     assert re.fullmatch(matcher, "write_file")
+    assert re.fullmatch(matcher, "edit_file")
     assert not re.fullmatch(matcher, "read_file")
 
-    agy.prepare_read_only_hooks(tmp_path, ["command(git status)"])
+    agy.prepare_permissions(tmp_path, {**state, "allow": ["command(git status)"]})
     hooks = json.loads(path.read_text())
     matcher = hooks["agent-bridge-read-only"]["PreToolUse"][0]["matcher"]
     assert not re.fullmatch(matcher, "run_command")
     assert re.fullmatch(matcher, "write_file")
     assert json.loads(original.read_text()) == user_hook
+
+
+def test_workspace_refresh_replaces_stale_grants_and_keeps_native_settings(tmp_path):
+    settings = tmp_path / ".gemini/antigravity-cli/settings.json"
+    settings.parent.mkdir(parents=True)
+    settings.write_text(json.dumps({"modelProvider": "fixture", "permissions": {"ask": ["command(test)"]}}))
+    state = {"sandbox": "workspace-write", "cwd": "/work", "writableRoots": ["/work", "/old"],
+             "deny": ["command(private)"]}
+    agy.prepare_permissions(tmp_path, state)
+    state["writableRoots"] = ["/work", "/extra"]
+    agy.prepare_permissions(tmp_path, state)
+    config = json.loads(settings.read_text())
+    assert config["modelProvider"] == "fixture"
+    assert config["permissions"] == {
+        "allow": ["write_file(/work)", "write_file(/extra)", "command(*)", "read_file(*)"],
+        "deny": ["command(private)"], "ask": ["command(test)"],
+    }
+    hooks = (tmp_path / ".gemini/config/hooks.json").read_text()
+    assert "/extra" in hooks and "/old" not in hooks
+
+
+def test_native_edit_guard_requires_an_unambiguous_in_scope_path(tmp_path):
+    cwd = tmp_path / "work"
+    cwd.mkdir()
+    (cwd / "link").symlink_to(tmp_path)
+
+    def allowed(**args):
+        return agy_write.permitted({"toolCall": {"args": args}}, cwd, [str(cwd), "/extra"])
+
+    assert allowed(Path="new")
+    assert allowed(TargetFile="/extra/sub/new")
+    assert not allowed(Path=str(tmp_path / "work-other/new"))
+    assert not allowed(Path="link/new")
+    assert not allowed(Path="../new")
+    assert not allowed(Path="new", TargetFile="/outside")
+    assert not allowed()
 
 
 def test_burn_check_reports_requests_the_stream_never_showed(tmp_path, monkeypatch):

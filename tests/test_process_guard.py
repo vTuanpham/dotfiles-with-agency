@@ -110,6 +110,17 @@ class ProcessGuardTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 guard.inspect("pkill -f worker")
 
+    def test_ubuntu_shfmt_untagged_file_keeps_command_checks(self):
+        words = [{"Parts": [{"Type": "Lit", "Value": value}]} for value in ("pkill", "-f", "worker")]
+        tree = {"Name": "<standard input>", "Last": [],
+                "Stmts": [{"Cmd": {"Type": "CallExpr", "Args": words}}]}
+        result = subprocess.CompletedProcess([], 0, json.dumps(tree), "")
+        with patch.object(guard.subprocess, "run", return_value=result):
+            self.assertIn("owned PID", guard.inspect("pkill -f worker"))
+            result.stdout = json.dumps({**tree, "Type": "Unknown"})
+            with self.assertRaises(ValueError):
+                guard.inspect("pkill -f worker")
+
     def test_ancestor_exclusion_keeps_its_shell_alive_and_stops_only_fixture_child(self):
         directory = os.environ.get("PROCESS_TEST_BIN_DIR")
         pgrep = str(Path(directory) / "pgrep") if directory else shutil.which("pgrep")

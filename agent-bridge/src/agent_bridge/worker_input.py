@@ -94,11 +94,13 @@ def control(job, identifier, decision, answer):
         path = job / FILE
         data = json.loads(path.read_text()) if path.exists() else {}
         entries = data.get("pending", {}) if data.get("pid") == state.get("runnerPid") else {}
-        entries = {key: item for key, item in entries.items() if item["deadline"] > time.monotonic()}
+        now = time.monotonic()
+        entries = {key: item for key, item in entries.items() if item["deadline"] > now}
         if identifier is None:
             if decision is not None or answer is not None:
                 raise ValueError("an input ID is required to reply")
             print(json.dumps([{**{key: item[key] for key in ("kind", "request")},
+                               "remainingSeconds": math.ceil(item["deadline"] - now),
                                "actions": ["--deny" if action == "reject" else "--" + action
                                            for action in item["actions"]]}
                               for item in entries.values() if "reply" not in item], indent=2))
@@ -152,7 +154,8 @@ class Requests:
             details = {"questions": questions, **message_fields(
                 json.dumps(questions, ensure_ascii=False, separators=(",", ":")))}
         log(self.job, "question", inputId=identifier, requestId=native_id,
-            question=f"Worker {kind} pending. Run agent-bridge input {self.job.parent.name}/{self.job.name}",
+            question=(f"Worker {kind} pending ({timeout}s). "
+                      f"Run agent-bridge input {self.job.parent.name}/{self.job.name}"),
             **details)
 
     def cancel(self, native_id):

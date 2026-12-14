@@ -12,5 +12,19 @@
         ]
       }
     ]
+  },
+  "agent-bridge-registration": {
+    "PreToolUse": [
+      {
+        "matcher": "run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "exec \"$HOME/.local/bin/agent-bridge\" message agy-hook",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
   }
 }

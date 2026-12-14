@@ -1,4 +1,5 @@
 import json
+import os
 import subprocess
 import uuid
 from types import SimpleNamespace
@@ -58,12 +59,16 @@ def test_opencode_steers_synthetic_input_and_validates_native_target(monkeypatch
 
 def test_opencode_inventory_preserves_sessions_with_missing_directory(monkeypatch):
     class API:
+        def tabs(self):
+            return []
+
         def call(self, method, path):
             assert method == "GET"
             if path.endswith("/active"):
                 return {"data": {item: {"type": "running"} for item in ("ses_first", "ses_ended")}}
             if path.endswith("/ses_first"):
-                return {"data": {"id": "ses_first", "location": {"directory": "/project/opencode"}}}
+                return {"data": {"id": "ses_first", "time": {},
+                                 "location": {"directory": "/project/opencode"}}}
             raise RuntimeError("Session disappeared")
 
     monkeypatch.setattr(opencode_messages, "Connection", API)
@@ -71,6 +76,43 @@ def test_opencode_inventory_preserves_sessions_with_missing_directory(monkeypatc
         {"address": "opencode:ses_first", "status": "active", "cwd": "/project/opencode"},
         {"address": "opencode:ses_ended", "status": "active", "cwd": None},
     ]
+
+
+def test_opencode_only_merges_verified_live_root_tabs(tmp_path, monkeypatch):
+    directory = tmp_path / "state/opencode"
+    directory.mkdir(parents=True)
+    pid = os.getpid()
+    record = {"server": 42, "start": opencode_messages.process_start(pid),
+              "sessions": ["ses_active", "ses_idle", "ses_child", "ses_old", "ses_gone", "../invalid"]}
+    path = directory / f"bridge-tabs-{pid}.json"
+    core.atomic_save(path, record)
+    core.atomic_save(directory / "bridge-tabs-0.json", record)
+
+    class API(opencode_messages.Connection):
+        def __init__(self):
+            self.directory, self.pid = directory, 42
+
+        def call(self, method, route):
+            assert method == "GET"
+            session = route.split("/")[-1]
+            if session == "active":
+                return {"data": {"ses_active": {"type": "running"}}}
+            if session == "ses_gone":
+                raise RuntimeError("closed")
+            info = {"id": session, "time": {}}
+            if session == "ses_child":
+                info["parentID"] = "ses_active"
+            if session == "ses_old":
+                info["time"]["archived"] = 1
+            return {"data": info}
+
+    monkeypatch.setattr(opencode_messages, "Connection", API)
+    assert [r["status"] for r in opencode_messages.sessions()] == ["active", "idle"]
+    with pytest.raises(RuntimeError, match="child"):
+        opencode_messages.send(packet("opencode:ses_child"))
+    for changed in ({"start": "0"}, {"server": 43}):
+        core.atomic_save(path, {**record, **changed})
+        assert [r["status"] for r in opencode_messages.sessions()] == ["active"]
 
 
 @pytest.mark.parametrize(
@@ -147,6 +189,33 @@ def agy(monkeypatch):
 
     monkeypatch.setattr(agy_messages.subprocess, "run", run)
     return session, calls
+
+
+def test_agy_hook_registers_once_per_live_root_and_refreshes_on_resume(agy, monkeypatch):
+    session, _ = agy
+    command = "printf 'abc'\nexit 17"
+    event = {"conversationId": session, "rootConversationId": session, "hookEventName": "PreToolUse",
+             "toolCall": {"name": "run_command", "args": {"CommandLine": command}}}
+    hook = agy_messages.registration_hook
+    assert hook({**event, "rootConversationId": "other"}) == {}
+    assert hook({**event, "toolCall": {"name": "read_file"}}) == {}
+    assert hook({**event, "conversationId": "x;id", "rootConversationId": "x;id"}) == {}
+    rewritten = hook(event)["overwrite"]["CommandLine"]
+    prefix, original = rewritten.split("\n", 1)
+    assert original == command and "credential" not in prefix
+    assert prefix.startswith("agent-bridge message register --from-hook ")
+    args = prefix.split()[4:7]
+    with pytest.raises(ValueError, match="mismatch"):
+        agy_messages.register(["other", *args[1:]])
+    agy_messages.register(args)
+    assert hook(event) == {}
+    assert agy_messages.sessions()[0]["address"] == "agy:" + session
+    monkeypatch.setattr(agy_messages, "process_start", lambda _: "0")
+    assert agy_messages.sessions() == [] and hook(event)
+    monkeypatch.setenv(core.WORKER_FLAG, "1")
+    assert hook(event) == {}
+    with pytest.raises(ValueError, match="workers"):
+        agy_messages.register()
 
 
 def test_agy_registers_private_connection_and_uses_native_agentapi(agy, monkeypatch, tmp_path):

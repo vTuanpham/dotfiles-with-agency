@@ -4,9 +4,23 @@ import hashlib
 import json
 import os
 import stat
+from pathlib import Path
 
 from . import core
 from .messages import address
+
+
+def process_start(pid):
+    """Linux process birth ticks distinguish a live terminal from a reused PID."""
+    if type(pid) is not int or pid < 1:
+        raise ValueError("Invalid terminal PID")
+    path = Path(f"/proc/{pid}")
+    if path.stat().st_uid != os.getuid():
+        raise ValueError("Terminal belongs to another user")
+    fields = (path / "stat").read_text().rsplit(")", 1)[1].split()
+    if fields[0] == "Z":
+        raise ProcessLookupError("Terminal exited")
+    return fields[19]
 
 
 def directory(target):

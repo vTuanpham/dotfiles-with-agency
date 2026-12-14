@@ -14,6 +14,9 @@ Antigravity CLI (`agy`) configuration:
   `./install.sh --apply hooks`. The shared [process guard](../shell/README.md#agent-process-matching)
   checks `run_command` automatically; `/hooks` shows active hooks. Existing named
   hooks and local disabled overrides are preserved.
+  The [Bridge hook](../agent-bridge/src/agent_bridge/guide/messages.md#setup-and-import-api)
+  registers the current root for messages on its first approved `run_command`
+  after launch or resume. It leaves native permission settings unchanged.
 
 The CLI's own `~/.gemini/antigravity-cli/settings.json` (permission grants, trusted workspaces) is not
 tracked because it lists local project paths. See [Agent Bridge's root-access setup](../agent-bridge/README.md#restore-and-root-access)

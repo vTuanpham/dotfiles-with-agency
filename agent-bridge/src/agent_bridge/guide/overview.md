@@ -31,7 +31,8 @@ native observations. Missing native data stays unreported rather than guessed.
   `--remove-writable-root PATH` drops an extra grant. The same flags work with an idle `steer JOB "task"`.
   Both are repeatable and apply when the runner starts in the original session. The working directory
   stays writable. Removing an extra grant leaves any access covered by a broader writable directory.
-- Approvals are auto-declined. Never bypass a backend's sandbox.
+- Check `agent-bridge input JOB` for live questions and supported approval choices.
+  Unsupported requests are declined. Never bypass a backend's sandbox.
 - For WSL CUDA work, add `--gpu` to `start`, `resume`, or `steer` for a workspace-write Codex,
   Claude or OpenCode worker. Bridge grants `/dev/dxg` when launching the runner. To enable it on
   a running job, wait for it to become idle, then use `resume JOB --gpu` or `steer JOB "task" --gpu`.

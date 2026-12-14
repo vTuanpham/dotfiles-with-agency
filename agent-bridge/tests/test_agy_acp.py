@@ -74,7 +74,8 @@ def test_acp_process_keeps_sandbox_and_explicit_writable_roots(tmp_path, monkeyp
     assert calls[0][1]["env"]["HOME"] == str(tmp_path / "home")
     assert calls[0][1]["start_new_session"] is True
     hooks = tmp_path / "home/.gemini/config/hooks.json"
-    assert hooks.exists() == (sandbox == "read-only")
+    name = "agent-bridge-read-only" if sandbox == "read-only" else "agent-bridge-workspace"
+    assert name in hooks.read_text()
 
 
 @pytest.mark.parametrize("echo", ["exact", "missing", "mismatch"])

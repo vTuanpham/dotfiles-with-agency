@@ -18,7 +18,7 @@ python3 -B tests/test_docs.py            # Wake catalog descriptions and maintai
 python3 -B tests/test_browser_idle.py    # browser idle hook
 python3 -B tests/test_claude_resource_context.py # Claude resource context hook
 python3 -B tests/test_process_guard.py   # process guard
-bun test tests/test_process_guard_plugin.test.js # OpenCode plugin
+bun test tests/test_process_guard_plugin.test.js tests/test_bridge_tabs.test.js # OpenCode plugins
 nvim --headless -u NONE -i NONE -l tests/test_nvim_clipboard.lua # clipboard integration
 ```
 

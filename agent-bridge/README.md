@@ -88,10 +88,13 @@ need no native session discovery. Use the exact native recipient address. Steeri
 the native API supports it; a send receipt does not prove the message was read.
 Messages remain peer content and grant no user approval. The
 [messaging guide](src/agent_bridge/guide/messages.md) owns setup and transport limits.
+With `./install.sh --apply links hooks`, new OpenCode terminals publish open root
+tabs and AGY roots register on their first approved native shell command.
 
 ## When a worker needs you
 
-List a worker's native requests with `agent-bridge input JOB`. To reply, add the
+List a worker's native requests with `agent-bridge input JOB`. Timed requests
+include the seconds remaining. To reply, add the
 request ID and one of its listed options, such as `--answer '{"key":"value"}'`,
 `--once`, or `--deny`. Replies go to the current turn. Use `steer` for follow-up instructions.
 

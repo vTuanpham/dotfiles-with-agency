@@ -384,7 +384,9 @@ def main():
     actions = msg.add_subparsers(dest="message_action", required=True)
     actions.add_parser("whoami", help="print this agent's native reply address")
     actions.add_parser("list", help="list native sessions and their working directories as JSON")
-    actions.add_parser("register", help="register this agy session's private native API connection")
+    register = actions.add_parser("register", help="register this agy session's private API connection")
+    register.add_argument("--from-hook", nargs=3, help=argparse.SUPPRESS)
+    actions.add_parser("agy-hook", help="handle Antigravity root run_command registration")
     send = actions.add_parser("send", help="send once through the recipient's native agent-message API")
     send.add_argument("target", help="HARNESS:SESSION_ID; exact native ID, never a title")
     body = send.add_mutually_exclusive_group(required=True)
@@ -648,10 +650,14 @@ def main():
                 return
             if a.message_action == "list":
                 data = messages.sessions()
-            elif a.message_action == "register":
-                from .agy_messages import register
+            elif a.message_action == "agy-hook":
+                from .agy_messages import registration_hook
 
-                data = register()
+                data = registration_hook(json.load(sys.stdin))
+            elif a.message_action == "register":
+                from . import agy_messages
+
+                data = agy_messages.register(a.from_hook)
             elif a.message_action == "send":
                 text = read_prompt(a.text_file) if a.text_file else a.text
                 data = messages.send(a.target, text)
