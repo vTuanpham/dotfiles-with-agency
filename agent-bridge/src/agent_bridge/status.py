@@ -22,7 +22,7 @@ from . import (
 )
 from .acknowledgements import cursor_for, read_owner
 from .assessment import BUSY_WINDOW, SILENCE_SECONDS, assess
-from .core import job_caps, tree_size
+from .core import effort_levels, job_caps, tree_size
 from .status_activity import (
     NON_ACTIVITY_KINDS,
     busy,
@@ -517,6 +517,7 @@ class Collector:
                         cursor["through"],
                         cursor["completed"],
                         waiting=declaration,
+                        effort_levels=effort_levels(state, state.get("effortLevels")),
                         in_flight=flight,
                         native_observation=({"kind": native["kind"], "at": native["at"]} if native else None),
                         context_tokens=(state["contextTokens"] if type(state.get("contextTokens")) is int

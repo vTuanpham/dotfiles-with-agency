@@ -86,6 +86,36 @@ def thread(call, target):
     return value
 
 
+def subagent_states(call, target, *, names=False):
+    """Return display state for loaded descendants of this exact thread."""
+    states = []
+    params = {"ancestorThreadId": target, "sourceKinds": ["subAgentThreadSpawn"], "archived": False}
+    for child in pages(call, "thread/list", params):
+        status = child.get("status") if isinstance(child, dict) else None
+        if not isinstance(status, dict):
+            raise RuntimeError("Invalid Codex subagent status")
+        kind = status.get("type")
+        if kind == "active":
+            flags = status.get("activeFlags")
+            if not isinstance(flags, list):
+                raise RuntimeError("Invalid Codex subagent activity flags")
+            waiting = any(flag in flags for flag in ("waitingOnApproval", "waitingOnUserInput"))
+            state = "input" if waiting else "running"
+        elif kind == "idle":
+            state = "idle"
+        elif kind == "systemError":
+            state = "stalled"
+        elif kind == "notLoaded":
+            continue
+        else:
+            raise RuntimeError("Unknown Codex subagent status")
+        nickname = child.get("agentNickname")
+        if nickname is not None and not isinstance(nickname, str):
+            raise RuntimeError("Invalid Codex subagent nickname")
+        states.append({"state": state, "name": nickname} if names else state)
+    return states
+
+
 def managed(command):
     """Existing completion producers must keep sole ownership of their event."""
     try:

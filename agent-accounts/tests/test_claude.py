@@ -151,6 +151,33 @@ def test_refresh_persists_only_public_allowance_fields_and_snapshot_is_offline(t
     assert len(calls) == 1
 
 
+@pytest.mark.parametrize("override, expected", [
+    ({}, "cswap stale"), ({"loggedIn": False}, "relogin required"),
+    ({"email": "someone@example.invalid"}, "relogin required"),
+    ({"orgId": "other"}, "relogin required"), ({"orgId": None}, "relogin required"),
+    ({"authMethod": "api_key"}, "relogin required"),
+])
+def test_stale_active_slot_requires_the_same_native_subscription(override, expected, monkeypatch):
+    data = document()
+    data["accounts"][0].update(usageStatus="relogin_required", usage=None, organizationUuid="private-org")
+    auth = {"loggedIn": True, "authMethod": "claude.ai", "email": "account@example.invalid",
+            "orgId": "private-org", **override}
+    calls = []
+
+    def run(command, **kwargs):
+        calls.append(command)
+        return subprocess.CompletedProcess(command, 0, json.dumps(data if command[0] == "cswap" else auth))
+
+    monkeypatch.setattr(providers.subprocess, "run", run)
+    rows = providers.refresh_claude()
+    assert calls == [["cswap", "list", "--json"], ["claude", "auth", "status", "--json"]]
+    assert rows[0].status == expected and not rows[0].windows
+    assert rows[1].status == "token expired"
+    saved = providers.CLAUDE_CACHE.read_text()
+    assert "example.invalid" not in saved and "private-org" not in saved
+    assert claude_quotas(json.loads(saved), NOW)[0].status == expected
+
+
 @pytest.mark.parametrize("output", ["not JSON", '{"schemaVersion":1,"accounts":[],"accounts":[]}',
                                    '{"schemaVersion":2,"accounts":[]}'])
 def test_bad_refresh_preserves_previous_cache(output, monkeypatch):

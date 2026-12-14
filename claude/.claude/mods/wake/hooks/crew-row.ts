@@ -59,12 +59,12 @@ function memoryLines(job: WakeChip, fraction: number | undefined): string[] {
   return [`${bytesText(job.memoryBytes)} of the ${job.memoryCap} cap · ${Math.round(fraction * 100)}%`, '▰ fills as the worker nears the cap it was admitted with']
 }
 const MARK: Record<string, string> = { codex: '◈', agy: '✦', claude: '◆', opencode: '○' }
+export const HARNESS_NAME: Record<string, string> = { codex: 'Codex', agy: 'Antigravity', claude: 'Claude', opencode: 'OpenCode' }
 /** Model class as a circle that fills with size (quarter to full), so a bigger model reads as more. */
 export const CLASS_GLYPH = ['◔', '◑', '◕', '◉'] as const
 /** A running worker's own spinner, one motion per harness like Claude's diamond: Codex orbits, agy twinkles, OpenCode's lantern rises and falls. */
 export const HARNESS_SPIN: Record<string, string> = { codex: '⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏', agy: '✦✧⋆·⋆✧', claude: '◆◇◈◇', opencode: '⠠⠐⠈⠁⠈⠐' }
 export const harnessSpin = (backend: string, frame: number) => { const set = [...(HARNESS_SPIN[backend] ?? HARNESS_SPIN.codex!)]; return set[frame % set.length]! }
-/** Reasoning effort as a five-step signal meter: lit steps rise, unlit steps are dots; full means max or ultra. */
 
 export type CrewColumn = 'effort' | 'elapsed' | 'reason' | 'memory' | 'peers'
 const RECENT_PEER_MS = 900_000 // a conversation older than the stall window is history, not a link
@@ -123,8 +123,8 @@ type Net = { links: Link[]; track: number; color: number; top: number; bottom: n
  *      running in to its row only crosses a wire it genuinely interleaves with.
  * Tracks the width cannot hold leave their messages to the text marks.
  */
-function peerNets(jobs: WakeChip[], now: number, width: number): Net[] {
-  const lanes = peerLanes(jobs, now, width)
+function peerNets(jobs: WakeChip[], now: number, maxLanes: number): Net[] {
+  const lanes = peerLanes(jobs, now, maxLanes)
   const nets: Link[][] = []
   for (const { link } of lanes) { // a wire is a pure fan-out or a pure fan-in: never one that could read as a message nobody sent
     const net = nets.find(n => n.every(other => other.source === link.source) || n.every(other => other.target === link.target))
@@ -171,7 +171,7 @@ function peerNets(jobs: WakeChip[], now: number, width: number): Net[] {
 }
 
 /** Separate lanes keep simultaneous edges legible; connected lanes share a colour. */
-function peerLanes(jobs: WakeChip[], now: number, width: number): { link: Link; color: number }[] {
+function peerLanes(jobs: WakeChip[], now: number, capacity: number): { link: Link; color: number }[] {
   const indices = new Map(jobs.flatMap((job, i) => job.id ? [[job.id, i] as const] : []))
   const links: Link[] = []
   jobs.forEach((job, source) => {
@@ -189,14 +189,6 @@ function peerLanes(jobs: WakeChip[], now: number, width: number): { link: Link; 
     groups.push(group)
   }
   groups.sort((a, b) => Math.min(...a.flatMap(e => [e.source, e.target])) - Math.min(...b.flatMap(e => [e.source, e.target])))
-  const minimumTitle = Math.min(24, Math.max(6, Math.floor(width * 0.35)))
-  let reserved = 6
-  const sizes = [...(jobs.some(job => ['stalled', 'blocked_on_question'].includes(stateOf(job)) && job.reason) ? [width < 60 ? 8 : 16] : []), 5, 5, 5]
-  for (const size of sizes) {
-    if (width - reserved - size - 1 < minimumTitle) break
-    reserved += size + 1
-  }
-  const capacity = width < 60 ? 0 : Math.max(0, Math.floor((width - reserved - minimumTitle) / 3))
   const lanes: { link: Link; color: number }[] = []
   for (const [color, group] of groups.entries()) {
     group.sort((a, b) => a.source - b.source || a.target - b.target || Number(a.wait) - Number(b.wait))
@@ -281,9 +273,22 @@ export function crewPage(total: number, room: number, requested: number): { page
 /** Choose one column set for the whole crew; names absorb width changes first. */
 export function crewRows(jobs: WakeChip[], now: number, width: number): CrewRow[] {
   width = Math.max(0, Math.floor(width))
+  const minimumTitle = Math.min(24, Math.max(6, Math.ceil(width * 0.35)))
+  const hasReason = jobs.some(job => ['stalled', 'blocked_on_question'].includes(stateOf(job)) && job.reason)
+  const candidates: [CrewColumn, number][] = [
+    ...(hasReason ? [['reason', width < 60 ? 8 : 16] as [CrewColumn, number]] : []),
+    ['effort', Math.max(1, ...jobs.map(job => job.effortLevels?.length ?? 0))], ['elapsed', 5],
+    ['memory', 5],
+  ]
+  let used = 7 // space + two-cell harness image and its cell of air + class circle + space + state
+  let room = width - used - minimumTitle
+  for (const [, size] of candidates) {
+    if (room < size + 1) break
+    room -= size + 1
+  }
   // Messages to and from the root take no room here: the root's graph at the row's right edge shows them (rootSpine), so a
   // worker reporting in never narrows the rows and springs them back fifteen minutes later.
-  const nets = peerNets(jobs, now, width)
+  const nets = peerNets(jobs, now, width < 60 ? 0 : Math.floor(room / 3))
   const tracks = nets.length ? Math.max(...nets.map(net => net.track)) + 1 : 0
   const gutterWidth = tracks * 3
   const shown = new Set(nets.flatMap(net => net.links).filter(link => !link.wait).map(link => `${link.source}:${link.target}`))
@@ -292,16 +297,8 @@ export function crewRows(jobs: WakeChip[], now: number, width: number): CrewRow[
     const other = jobs.findIndex(j => j.id === p.target)
     return now >= p.lastAt && now - p.lastAt <= RECENT_PEER_MS && !shown.has(p.outgoing ? `${index}:${other}` : `${other}:${index}`)
   }))
-  const hasReason = jobs.some(job => ['stalled', 'blocked_on_question'].includes(stateOf(job)) && job.reason)
-  const candidates: [CrewColumn, number][] = [
-    ...(hasReason ? [['reason', width < 60 ? 8 : 16] as [CrewColumn, number]] : []),
-    ['effort', 6], ['elapsed', 5],
-    ['memory', 5],
-  ]
   // A two-cell harness image, class and state fit once there are seven cells.
   if (width < 7) return jobs.map(job => ({ title: truncate(job.title || job.name, width), family: '', state: stateOf(job), glyph: '', beat: 0, detail: '', parts: [], columns: [], gutter: [] }))
-  let used = 7 // space + two-cell harness image and its cell of air + class circle + space + state
-  const minimumTitle = Math.min(24, Math.max(6, Math.floor(width * 0.35)))
   const selected: [CrewColumn, number][] = []
   // A directed peer mark remains legible at narrow widths before optional metrics.
   const peerWidth = Math.min(width >= 90 ? 24 : 12, width - gutterWidth - used - minimumTitle - 1)
@@ -328,7 +325,7 @@ export function crewRows(jobs: WakeChip[], now: number, width: number): CrewRow[
     }).sort((a, b) => b.lastAt - a.lastAt)
       .map(p => `${p.outgoing ? '↗' : '↙'}${clean(p.target.split('/').at(-1) ?? '')}${p.count > 1 ? ':' + p.count : ''}`)
     const peers = peerMarks.join(',')
-    // Effort is a meter on the model's scale. Reserve the same space while its scale is unavailable.
+    // All rows align to the widest model scale in this crew.
     const dots = job.effortLevels?.length && job.effortLevels.includes(job.effort.toLowerCase())
       ? { lit: job.effortLevels.indexOf(job.effort.toLowerCase()) + 1, total: job.effortLevels.length } : undefined
     const values: Record<CrewColumn, string> = {
@@ -452,8 +449,11 @@ export function rootSpine(links: (RootLink | undefined)[], now: number): RootCel
 export const quotaMark = (quota: WakeQuota) => MARK[quota.cli]!
 
 export function quotaText(quota: WakeQuota, name = quota.account): string {
+  if (quota.cli === 'opencode' && quota.status === 'no Console workspace' && !quota.parts.length)
+    return quotaMark(quota) + (quota.freshness === 'fresh' ? '∅' : '~∅')
   // The stale-cache '~' only means something beside numbers; a dead account has none to be stale.
-  const stale = !quota.status && quota.freshness && quota.freshness !== 'fresh' ? '~' : ''
+  const stale = (!quota.status && quota.freshness && quota.freshness !== 'fresh' ? '~' : '')
+    + (quota.refreshStatus && !quota.status ? '!' : '')
   return `${quotaMark(quota)}${name}${quota.active ? '*' : ''}${stale} ${quota.status ?? (quota.parts.length ? quota.parts.map(p => p.pct === null ? `${p.label}?` : `${p.label}${Math.round(p.pct)}%${bar(p.pct / 100)}`).join(' ') : '?')}`
 }
 
@@ -485,11 +485,22 @@ function foldDead(quotas: WakeQuota[]): QuotaChunk[] {
 /** Keep each account together where possible, wrapping at the available terminal width. */
 export function quotaRows(quotas: WakeQuota[], width: number): QuotaChunk[][] {
   const lines: QuotaChunk[][] = []
+  let used = 0
   for (const chunk of foldDead(quotas)) {
-    const part = { ...chunk, text: truncate(chunk.text, width - 1) }
+    const cli = chunk.quotas[0]!.cli
+    // Text-only terminals expand the one-cell mark into the image's full alt text and a space.
+    const extra = cells(HARNESS_NAME[cli]!)
     const last = lines.at(-1)
-    if (last && cells(last.map(p => p.text).join('  ')) + last.length + 3 + cells(part.text) <= width) last.push(part)
-    else if (part.text) lines.push([part])
+    const size = 3 + cells(chunk.text) + (last?.at(-1)?.quotas[0]?.cli === cli ? -1 : extra)
+    if (last && used + size <= width) {
+      last.push(chunk)
+      used += size
+    } else {
+      const text = truncate(chunk.text, width - extra)
+      if (!text) continue
+      lines.push([{ ...chunk, text }])
+      used = extra + cells(text)
+    }
   }
   return lines
 }

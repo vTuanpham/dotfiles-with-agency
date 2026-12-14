@@ -412,3 +412,26 @@ def test_nonabsolute_state_home_uses_private_home_default(host, monkeypatch, tmp
     else:
         monkeypatch.setenv("XDG_STATE_HOME", state_home)
     assert hooks.directory(target).is_relative_to(tmp_path / "home/.local/state/codex-wake")
+
+
+def test_native_crew_uses_scoped_thread_states():
+    calls = []
+
+    def rpc(method, params):
+        calls.append((method, params))
+        statuses = ([{"type": "active", "activeFlags": []},
+                     {"type": "active", "activeFlags": ["waitingOnUserInput"]}]
+                    if params["cursor"] is None else
+                    [{"type": "idle"}, {"type": "systemError"}, {"type": "notLoaded"}])
+        rows = [{"status": status, "agentNickname": "Nova", "preview": "private"} for status in statuses]
+        return {"data": rows,
+                "nextCursor": "second" if params["cursor"] is None else None}
+
+    assert hooks.subagent_states(rpc, "root") == ["running", "input", "idle", "stalled"]
+    assert [(method, row["ancestorThreadId"], row["sourceKinds"]) for method, row in calls] == [
+        ("thread/list", "root", ["subAgentThreadSpawn"]),
+        ("thread/list", "root", ["subAgentThreadSpawn"]),
+    ]
+    assert hooks.subagent_states(rpc, "root", names=True) == [
+        {"name": "Nova", "state": state} for state in ("running", "input", "idle", "stalled")
+    ]

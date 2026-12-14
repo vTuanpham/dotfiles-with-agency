@@ -5,6 +5,29 @@ import re
 import subprocess
 import sys
 import time
+from pathlib import Path
+
+EFFORT_CACHE = Path.home() / ".cache/claude-statusline/efforts.json"
+
+
+def refresh_efforts():
+    """The native inventory initializes Claude without submitting a prompt."""
+    result = subprocess.run(["model-guide", "models", "--backend", "claude", "--json"],
+                            stdout=subprocess.PIPE, timeout=60, check=True)
+    scales = {}
+    for row in json.loads(result.stdout)["models"]:
+        levels = row.get("efforts")
+        if levels:
+            scales[row["id"]] = scales[row["model"]] = levels
+    if scales:
+        tmp = EFFORT_CACHE.with_suffix(f".{os.getpid()}.tmp")
+        tmp.write_text(json.dumps(scales))
+        tmp.replace(EFFORT_CACHE)
+
+
+if sys.argv[1:] == ["--refresh-efforts"]:
+    refresh_efforts()
+    sys.exit(0)
 
 d = json.load(sys.stdin)
 
@@ -15,7 +38,6 @@ PINK, LAVENDER, FLAMINGO = (245, 194, 231), (180, 190, 254), (242, 205, 205)
 SUBTLE, TEXT, CRUST = (108, 112, 134), (205, 214, 244), (17, 17, 27)
 SURFACE0, SURFACE1, SURFACE2 = (49, 50, 68), (69, 71, 90), (88, 91, 112)
 FAMILY = {"opus": MAUVE, "sonnet": BLUE, "haiku": TEAL, "fable": PEACH}
-EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"]
 SPARK = "▁▂▃▄▅▆▇█"
 RESET = "\033[0m"
 NOW = time.time()
@@ -98,12 +120,63 @@ def span(seconds):
     return f"{d_}d{h}h" if d_ else f"{h}h{m:02d}m" if h else f"{m}m{s % 60:02d}s" if m < 10 else f"{m}m"
 
 
-def context_history(used):
+def effort_scale(model_id, effort):
+    """The status command runs every second. Keep catalog lookups off the redraw path."""
+    if not model_id:
+        return []
+    try:
+        scales = json.loads(EFFORT_CACHE.read_text())
+        levels = scales.get(model_id) or scales.get(model_id.removesuffix("[1m]"))
+        if (not isinstance(levels, list) or not all(isinstance(v, str) and v for v in levels)
+                or len(set(levels)) != len(levels)):
+            levels = []
+    except (OSError, ValueError, AttributeError):
+        levels = []
+    try:
+        attempt = EFFORT_CACHE.with_suffix(".attempt")
+        if not attempt.exists() or NOW - attempt.stat().st_mtime >= (300 if effort in levels else 60):
+            attempt.parent.mkdir(parents=True, exist_ok=True)
+            attempt.touch()
+            subprocess.Popen([sys.executable, "-I", __file__, "--refresh-efforts"], start_new_session=True,
+                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError:
+        pass
+    return levels
+
+
+def compact_window():
+    """Follow the selected model's /autocompact setting on every redraw."""
+    limit = g("context_window", "context_window_size")
+    if type(limit) is not int or limit <= 0:
+        return None
+    override = os.getenv("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "")
+    if match := re.fullmatch(r"(\d{1,12})([kKmM]?)", override):
+        n = int(match[1]) * {"": 1, "k": 1000, "m": 1_000_000}[match[2].lower()]
+        return min(limit, max(100_000, n))
+    config = Path(os.getenv("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+    project = Path(g("workspace", "project_dir") or cwd or ".") / ".claude"
+    for path in (Path("/etc/claude-code/managed-settings.json"), project / "settings.local.json",
+                 project / "settings.json", config / "settings.json"):
+        try:
+            settings = json.loads(path.read_text())
+            entry = settings.get("modelSettings", {}).get(model_id.removesuffix("[1m]"), {})
+            window = entry.get("autoCompactWindow", settings.get("autoCompactWindow"))
+        except (OSError, ValueError, AttributeError):
+            continue
+        if type(window) is int and window >= 100_000:
+            return min(window, limit)
+        if window == "auto":
+            break
+    # Claude Code's documented auto policy for native 1M models. Check against live usage below.
+    return 400_000 if limit == 1_000_000 and model_id.startswith("claude-") else limit
+
+
+def context_history(used, size):
     """Per-session context % samples (one per minute) for a sparkline."""
     sid = re.sub(r"[^\w-]", "", g("session_id") or "")
     if not sid:
         return []
-    path = os.path.expanduser(f"~/.cache/claude-statusline/{sid}.json")
+    path = os.path.expanduser(f"~/.cache/claude-statusline/{sid}-{size}.json")
     try:
         with open(path) as f:
             hist = json.load(f)
@@ -136,9 +209,11 @@ badges.append((family, on(family, CRUST, f" {ICON_MODEL} ") + shimmer(model, CRU
 effort = g("effort", "level")
 meter = ""
 if effort:
-    lvl = EFFORT_LEVELS.index(effort) + 1 if effort in EFFORT_LEVELS else 0
+    levels = effort_scale(model_id, effort)
+    lvl = levels.index(effort) + 1 if effort in levels else 0
     meter = on(CARD, TEXT, " ") + ("".join(
-        on(CARD, ramp(i / 4) if i < lvl else SURFACE2, "●" if i < lvl else "○") for i in range(len(EFFORT_LEVELS))
+        on(CARD, ramp(i / max(1, len(levels) - 1)) if i < lvl else SUBTLE, "●" if i < lvl else "○")
+        for i in range(len(levels))
     ) if lvl else on(CARD, SUBTLE, "–")) + on(CARD, TEXT, " ")
 if g("thinking", "enabled"):
     meter += on(CARD, PINK, f"{ICON_THINK} ")
@@ -218,21 +293,27 @@ def prompt_cache():
 divider = on(CARD, SURFACE2, " │ ")
 gauges = []
 
+size = compact_window()
+tokens = g("context_window", "total_input_tokens")
 used = g("context_window", "used_percentage")
-if used is None and (left := g("context_window", "remaining_percentage")) is not None:
+if used is None and type(left := g("context_window", "remaining_percentage")) in (int, float):
     used = 100 - left
-if used is not None:
-    size = g("context_window", "context_window_size") or 0
+if type(used) in (float, int) and math.isfinite(used) and used >= 0:
+    # Launch-only overrides can be invisible to the script. Trust the native percentage.
+    if size and type(tokens) is int and abs(100 * tokens / size - used) > 1:
+        size = None
     seg = on(CARD, SUBTLE, " ctx ") + bar(used, 10) + on(CARD, ramp(used / 100), f" {used:.0f}%", bold=True)
     if size:
         seg += on(CARD, SUBTLE, f"/{human_tokens(size)}")
-    hist = context_history(used)[-12:]  # the last twelve minutes
+    hist = context_history(used, size)[-12:]  # the last twelve minutes
     lo, hi = min(hist, default=0), max(hist, default=0)
     if hi - lo >= 1:  # scaled to its own range; hidden while usage is flat
         seg += on(CARD, TEXT, " ") + "".join(
             on(CARD, ramp(v / 100), SPARK[round((v - lo) / (hi - lo) * 7)]) for v in hist
         )
     gauges.append(seg)
+elif size:
+    gauges.append(on(CARD, SUBTLE, f" ctx {human_tokens(size)}"))
 
 if (cache := prompt_cache()) is not None:  # how long this session's prompt cache stays warm; a turn refreshes it
     left, ttl = cache

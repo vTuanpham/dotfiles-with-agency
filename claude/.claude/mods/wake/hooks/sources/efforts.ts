@@ -1,36 +1,25 @@
 import type { EngineInterface } from 'claude-code'
 
-/**
- * Which effort levels each model really offers, inferred from the native inventory (`model-guide models --json`),
- * never a fixed scale: Codex models run low..ultra, Claude low..max, an Antigravity Gemini only low..high (its level is
- * part of the model ID, so sibling IDs give the scale), and some OpenCode models a few levels or none known.
- */
+/** Ordered model scales from `model-guide models --json`. */
 export type EffortLevels = Record<string, Record<string, string[]>> // backend -> model id -> levels, weakest first
 
-const ORDER = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra']
-const BACKENDS = ['codex', 'claude', 'agy', 'opencode'] as const
+// AGY lists unordered sibling IDs. Bridge supplies its session's ordered options instead.
+const BACKENDS = ['codex', 'claude', 'opencode'] as const
 
 /** Strictly decode one backend's inventory; an unexpected shape yields nothing rather than a guess. */
 export function readInventory(backend: string, stdout: string): Record<string, string[]> {
   const value: unknown = JSON.parse(stdout)
   if (typeof value !== 'object' || value === null || !Array.isArray((value as { models?: unknown }).models)) return {}
   const out: Record<string, string[]> = {}
-  const suffixed = new Map<string, string[]>() // agy: gemini-3.8-flash-high -> base gemini-3.8-flash, level high
   for (const row of (value as { models: unknown[] }).models) {
     if (typeof row !== 'object' || row === null) continue
-    const { id, efforts } = row as { id?: unknown; efforts?: unknown }
+    const { id, model, efforts } = row as { id?: unknown; model?: unknown; efforts?: unknown }
     if (typeof id !== 'string' || !id) continue
-    if (Array.isArray(efforts) && efforts.length && efforts.every(e => typeof e === 'string' && ORDER.includes(e))) {
-      out[id] = [...(efforts as string[])].sort((a, b) => ORDER.indexOf(a) - ORDER.indexOf(b))
-      continue
+    if (Array.isArray(efforts) && efforts.length && efforts.every(e => typeof e === 'string' && /^[\w-]+$/.test(e))
+      && new Set(efforts).size === efforts.length) {
+      out[id] = efforts
+      if (backend === 'claude' && typeof model === 'string' && model) out[model] = efforts
     }
-    const match = /^(.*)-(minimal|low|medium|high|xhigh|max|ultra)$/.exec(id)
-    if (backend === 'agy' && match) suffixed.set(match[1]!, [...(suffixed.get(match[1]!) ?? []), match[2]!])
-  }
-  for (const [base, levels] of suffixed) {
-    const sorted = [...new Set(levels)].sort((a, b) => ORDER.indexOf(a) - ORDER.indexOf(b))
-    out[base] = sorted
-    for (const level of sorted) out[`${base}-${level}`] = sorted
   }
   return out
 }
@@ -49,14 +38,13 @@ export async function scanEfforts($: EngineInterface, backends: readonly string[
   return next
 }
 
-/** The levels for one job's model: exact ID, else the native alias family it belongs to (claude-opus-5-5 -> opus). */
+/** An alias can resolve to a different release. Use only the catalog's actual bindings. */
 export function levelsFor(all: EffortLevels, backend: string, model: string): string[] | undefined {
   const table = all[backend]
   if (!table || !model) return undefined
-  if (table[model]) return table[model]
-  const lower = model.toLowerCase()
-  const alias = Object.keys(table).find(id => !id.includes('/') && /^[a-z]+$/.test(id) && lower.split(/[^a-z]+/).includes(id))
-  return alias ? table[alias] : undefined
+  if (Object.hasOwn(table, model)) return table[model]
+  const base = model.replace(/\[1m\]$/, '')
+  return backend === 'claude' && Object.hasOwn(table, base) ? table[base] : undefined
 }
 
 /** A meter on the model's own scale: one dot per level it offers, lit up to the chosen one. Unknown scale: undefined. */

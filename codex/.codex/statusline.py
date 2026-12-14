@@ -8,14 +8,18 @@ import sys
 import time
 from collections import Counter, deque
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
+from functools import partial
+from itertools import groupby
 from pathlib import PurePath
 
 URI = "ui://orbit-statusline/footer"
-# Harness inks match Wake: Codex teal, Claude pink, agy mauve, OpenCode warm paper.
+# Provider colors carry through to their running workers.
 TEAL, PINK, MAUVE, PEACH = "#94e2d5", "#f5c2e7", "#cba6f7", "#fab387"
 LAVENDER, SKY, GREEN = "#b4befe", "#89dceb", "#a6e3a1"
 AMBER, MAROON, ROSE = "#f9e2af", "#eba0ac", "#f38ba8"
-TRACK, DIM = "#585b70", "status-metadata"
+TRACK, DIM = "#757f96", "#a1abc1"
+FOLDER, BRANCH, BOLT = chr(0xF07C), chr(0xE0A0), chr(0xF0E7)
 TOOL = {
     "name": "statusline",
     "title": "Orbit",
@@ -26,7 +30,7 @@ TOOL = {
     },
 }
 
-# The orbit mark: Codex's own turn indicator already names the activity, so only the mark moves.
+# Codex's turn indicator already names the activity.
 ORBIT = {
     "starting": ("◌", DIM),
     "ready": ("○", DIM),
@@ -36,8 +40,8 @@ ORBIT = {
 }
 
 CREW_STATES = {
-    "input": ("?", "warning"),
-    "stalled": ("!", "danger"),
+    "input": ("?", AMBER),
+    "stalled": ("!", ROSE),
     "retrying": ("↻", MAROON),
     "waiting": ("⌁", SKY),
     "ready": ("✓", GREEN),
@@ -45,24 +49,27 @@ CREW_STATES = {
     "running": ("●", TEAL),
 }
 URGENT = ("input", "stalled")
-HARNESSES = {"codex": ("◈", TEAL), "claude": ("◆", PINK),
-             "agy": ("✦", MAUVE), "opencode": ("○", PEACH), "native": ("◉", TEAL)}
-ACCOUNT_HARNESSES = ("claude", "agy", "opencode")
-EFFORT = ("minimal", "low", "medium", "high", "xhigh", "max", "ultra")
+HARNESSES = {"codex": ("◈", TEAL), "claude": ("✳", PEACH),
+             "agy": ("✦", MAUVE), "opencode": ("◫", SKY), "native": ("◉", TEAL)}
+ACCOUNT_HARNESSES = {"codex": "Codex", "claude": "Claude", "agy": "Agy", "opencode": "OpenCode"}
+WINDOWS = {300: "h", 10080: "w", 43200: "m"}
+PET_COLUMNS = 10
+EFFORT_COLORS = (TEAL, GREEN, AMBER, PEACH, MAROON, PINK, MAUVE)
 SPARK = "▁▂▃▄▅▆▇█"
 NODE_LIMIT = 256
-EXECUTOR = ThreadPoolExecutor(max_workers=2)
-EFFORT_INVENTORY = None
+EXECUTOR = ThreadPoolExecutor(max_workers=3)
 
 
-def load_efforts():
+def load_efforts(_selection):
     try:
         result = subprocess.run(
             ["model-guide", "models", "--backend", "codex", "--json"],
             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=4, check=True,
         )
-        return {model["id"]: tuple(level for level in EFFORT if level in model["efforts"])
-                for model in json.loads(result.stdout)["models"] if isinstance(model.get("efforts"), list)}
+        return {model["id"]: levels for model in json.loads(result.stdout)["models"]
+                if isinstance(levels := model.get("efforts"), list)
+                and all(isinstance(level, str) and level for level in levels)
+                and len(set(levels)) == len(levels)}
     except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, AttributeError):
         return {}
 
@@ -93,8 +100,8 @@ def crew_workers(thread_id):
             elif state in ("waiting_for_heavy", "paused") or job.get("waiting"):
                 state = "waiting"
             if state in CREW_STATES:
-                workers.append((state, job.get("backend")))
-        return tuple(sorted(workers, key=lambda worker: tuple(CREW_STATES).index(worker[0])))
+                workers.append((state, job.get("backend"), job.get("name")))
+        return tuple(workers)
     except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError):
         return ()
 
@@ -102,20 +109,56 @@ def crew_workers(thread_id):
 def native_workers(thread_id):
     try:
         result = subprocess.run(
-            ["codex-wake", "crew", "--thread", thread_id],
+            ["codex-wake", "crew", "--names", "--thread", thread_id],
             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=4, check=True,
         )
         states = json.loads(result.stdout)
-        return tuple((state, "native") for state in states if state in CREW_STATES) if isinstance(states, list) else ()
+        if isinstance(states, list):
+            return tuple((row["state"], "native", row.get("name")) for row in states
+                         if isinstance(row, dict) and row.get("state") in CREW_STATES)
     except (OSError, subprocess.SubprocessError, ValueError, TypeError):
-        return ()
+        pass
+    return ()
 
 
-def account_quotas(cwd):
+def git_status(cwd):
+    """Read tracked changes without refreshing the index or contacting a remote."""
     try:
         result = subprocess.run(
-            ["agent-accounts", "snapshot"], cwd=cwd,
-            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=4, check=True,
+            ["git", "--no-optional-locks", "status", "--porcelain=v2", "--branch", "--untracked-files=no"],
+            cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=1, check=True,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return ()
+    headers = {}
+    dirty = 0
+    for line in result.stdout.splitlines():
+        if line.startswith(b"# branch."):
+            key, _, value = line[9:].partition(b" ")
+            headers[key] = value.decode(errors="replace")
+        elif line.startswith((b"1 ", b"2 ", b"u ")):
+            dirty += 1
+    branch = headers.get(b"head")
+    if not branch:
+        return ()
+    if branch == "(detached)":
+        branch = headers.get(b"oid", branch)[:8]
+    parts = [span(f"{BRANCH} {label(branch, 18)}", GREEN)]
+    if ab := re.fullmatch(r"\+(\d+) -(\d+)", headers.get(b"ab", "")):
+        for mark, count in zip("↑↓", ab.groups()):
+            if count != "0":
+                parts.append(span(f" {mark}{count}", SKY))
+    if dirty:
+        parts.append(span(f" ●{dirty}", AMBER))
+    return (item(*parts),)
+
+
+def account_quotas(cwd, *, refresh=False):
+    args = ["refresh", "--backend", "all", "--if-stale"] if refresh else ["snapshot"]
+    try:
+        result = subprocess.run(
+            ["agent-accounts", *args], cwd=cwd, stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=240 if refresh else 5, check=True,
         )
         snapshot = json.loads(result.stdout)
         if snapshot["schema_version"] == 1:
@@ -123,6 +166,8 @@ def account_quotas(cwd):
                          if isinstance(account, dict) and account.get("backend") in ACCOUNT_HARNESSES
                          and isinstance(account.get("account"), str) and type(account.get("active")) is bool
                          and account.get("freshness") in ("fresh", "stale", "unknown")
+                         and all(account.get(key) is None or isinstance(account[key], str)
+                                 for key in ("status", "last_refresh_status", "refresh_status"))
                          and isinstance(account.get("windows"), list)
                          and all(isinstance(window, dict) and isinstance(window.get("label"), str)
                                  and all(window.get(key) is None or isinstance(window[key], str)
@@ -162,8 +207,11 @@ class Probe:
 
 
 CREW = Probe(crew_workers, 10)
+EFFORT_INVENTORY = Probe(load_efforts, 300)
 NATIVE = Probe(native_workers, 5)
 ACCOUNTS = Probe(account_quotas, 60)
+REFRESH = Probe(partial(account_quotas, refresh=True), 300)
+GIT = Probe(git_status, 5)
 CONTEXT_HISTORY = deque(maxlen=8)
 CONTEXT_THREAD = None
 
@@ -186,6 +234,11 @@ def item(*children):
     return {"type": "text", "props": {"preserveWhitespace": True}, "children": list(children)}
 
 
+def section(*children):
+    # Keep the divider with its heading when the terminal wraps.
+    return item(span("┊ ", TRACK), *children)
+
+
 def joined(parts, gap):
     return [node for index, part in enumerate(parts) for node in ([gap] if index else []) + part]
 
@@ -196,7 +249,7 @@ def plain(node):
     if node["type"] == "spacer":
         return ""
     if node["type"] in ("row", "col"):
-        gap = "\n" if node["type"] == "col" else "   "
+        gap = "\n" if node["type"] == "col" else " " * node["props"]["gap"]
         return gap.join(filter(None, map(plain, node["children"])))
     return "".join(map(plain, node["children"]))
 
@@ -219,90 +272,165 @@ def countdown(reset, now):
     return ""
 
 
-def gauge(name, remaining, color, *, width=4, reset=""):
-    """A hairline that drains as the allowance is spent, then the exact percentage left."""
-    head = [span(name, DIM), " "] if name else []
+def gauge(name, remaining, color, *, reset=""):
+    """Four slanted cells, rounded to the nearest quarter as in Wake."""
+    parts = [span(name + " ", DIM)]
     if type(remaining) is not int or not 0 <= remaining <= 100:
-        return head + [span("?", DIM)]
+        return parts + [span("?", DIM)]
     ink = ROSE if remaining <= 10 else AMBER if remaining <= 25 else color
-    full, half = divmod(round(remaining * width * 2 / 100), 2)
-    fill = "━" * full + "╸" * half
-    line = [span(fill, ink)] if fill else []
-    if len(fill) < width:
-        line.append(span("─" * (width - len(fill)), TRACK))
-    tail = [" ", span(f"↻{reset}", DIM)] if reset else []
-    return head + line + [" ", span(f"{remaining}%", ink, bold=True)] + tail
+    full = (remaining + 12) // 25
+    parts.extend([span(f"{remaining}%", ink, bold=True), " "])
+    if full:
+        parts.append(span("▰" * full, ink))
+    if full < 4:
+        parts.append(span("▱" * (4 - full), TRACK if full else ink))
+    if reset:
+        parts.append(span(f" ↻{reset}", DIM))
+    return parts
 
 
-def cached_window_label(window):
-    duration = {300: "5h", 10080: "7d", 43200: "30d"}.get(window.get("window_minutes"))
-    raw = window["label"]
+def cached_window_labels(window):
+    duration = WINDOWS.get(window.get("window_minutes"))
     pool = window.get("pool_id")
     source = window.get("source_window")
+    raw = source if pool and source else window["label"]
+    period = duration or {"5h": "h", "7d": "w", "weekly": "w", "30d": "m"}.get(raw, raw)
     if pool and source:
         pool = pool.removesuffix("-" + source.replace("_", "-"))
-        return label(f"{'G' if pool == 'gemini' else pool}.{duration or source}", 15)
-    return duration or label(raw, 15)
+        return label("G" if pool == "gemini" else pool, 12), label(period, 15)
+    return "", label(period, 15)
 
 
-def cached_quota_lines(accounts):
-    """Each harness's leading window joins the first row; the rest wait for a second one."""
-    first, extra = [], []
-    for backend in ACCOUNT_HARNESSES:
+def cached_reset(window, now):
+    """Show a countdown for depleted pools with an unambiguous reset time."""
+    remaining, reset = window.get("remaining_percent"), window.get("resets")
+    if type(remaining) is not int or remaining > 10 or not isinstance(reset, str):
+        return ""
+    try:
+        at = datetime.fromisoformat(reset.replace("Z", "+00:00"))
+        return countdown(int(at.timestamp()), now) if at.tzinfo else ""
+    except (ValueError, OverflowError, OSError):
+        return ""
+
+
+def quota_readings(cwd):
+    # A slow provider must not delay the local cache or hide a newer reading from Wake.
+    cached = ACCOUNTS.read(cwd)
+    refreshed = REFRESH.read(cwd, busy=True)
+    if refreshed and (ACCOUNTS.key != cwd or REFRESH.observed > ACCOUNTS.observed):
+        return refreshed
+    return cached
+
+
+def account_issue(row):
+    if any(window.get("remaining_percent") is not None for window in row["windows"]):
+        return None
+    status = row.get("status")
+    refresh = row.get("last_refresh_status") or row.get("refresh_status")
+    if row["backend"] == "opencode" and status == "no Console workspace":
+        return "∅" if row["freshness"] == "fresh" else "~∅", DIM
+    if row["backend"] == "claude" and status == "cswap stale":
+        return "↻ cswap add", AMBER
+    if status in ("relogin required", "token expired", "no credentials") or refresh in ("missing_auth", "unauthorized"):
+        return f"{chr(0xF023)} sign in", AMBER
+    if refresh not in (None, "not_requested", "ok"):
+        return "!", MAROON
+    return None
+
+
+def account_batches(rows):
+    """Share a single sign-in or error mark across adjacent affected accounts."""
+    for issue, batch in groupby(rows, key=account_issue):
+        if issue:
+            yield issue, list(batch)
+        else:
+            for row in batch:
+                yield None, [row]
+
+
+def cached_quotas(accounts, now):
+    """Keep simple providers together and give multi-account or multi-pool readings room."""
+    compact, expanded = [], []
+    for backend, title in ACCOUNT_HARNESSES.items():
         rows = sorted((row for row in accounts if row["backend"] == backend), key=lambda row: not row["active"])
-        for index, row in enumerate(rows):
-            mark, color = HARNESSES[backend]
-            head = [span(mark, color)]
-            if alias := label(row["account"], 8) if backend != "opencode" or len(rows) > 1 else "":
-                head.append(span(alias, "primary" if row["active"] else DIM, bold=row["active"]))
-            if row["freshness"] != "fresh":
+        if not rows:
+            continue
+        groups = []
+        mark, color = HARNESSES[backend]
+        for issue, batch in account_batches(rows):
+            head = [span(f"{mark} {title}", color, bold=True)] if not groups else [span("·", TRACK)]
+            if backend != "opencode" or len(rows) > 1:
+                for row in batch:
+                    alias = label(row["account"], 8)
+                    head.append(span(f" {alias}", color if row["active"] else DIM, bold=row["active"]))
+            if issue:
+                groups.append(item(*head, " ", span(*issue)))
+                continue
+            row, = batch
+            if row["windows"] and row["freshness"] != "fresh":
                 head.append(span("~", DIM))
-            windows = [gauge(cached_window_label(window), window.get("remaining_percent"), color)
-                       for window in row["windows"]] or [[span("?", DIM)]]
-            split = 1 if index == 0 else 0
-            for target, part in ((first, windows[:split]), (extra, windows[split:])):
-                if part:
-                    target.append(item(*head, " ", *joined(part, "  ")))
-    return first, extra
+            if row.get("last_refresh_status") not in (None, "ok", "not_requested"):
+                head.append(span("!", MAROON))
+            windows = row["windows"]
+            if not windows:
+                groups.append(item(*head, " ", span("?", DIM)))
+            for start in range(0, len(windows), 2):
+                parts = [*head, " "] if start == 0 else []
+                last_pool = ""
+                for offset, window in enumerate(windows[start:start + 2]):
+                    pool, period = cached_window_labels(window)
+                    if offset:
+                        parts.append("  " if pool != last_pool else " ")
+                    if pool and pool != last_pool:
+                        parts.append(span(f"{pool}·", color))
+                    parts.extend(gauge(period, window.get("remaining_percent"), color,
+                                       reset=cached_reset(window, now)))
+                    last_pool = pool
+                groups.append(item(*parts))
+        target = compact if len(groups) == 1 or backend == "codex" else expanded
+        if target:
+            groups[0] = section(*groups[0]["children"])
+        target.extend(groups)
+    return [line for line in (compact, expanded) if line]
 
 
 def effort_indicator(model):
-    global EFFORT_INVENTORY
     effort = model.get("reasoning_level")
     if not effort:
         return None
     if model_id := model.get("id"):
-        if EFFORT_INVENTORY is None:
-            EFFORT_INVENTORY = EXECUTOR.submit(load_efforts)
-        if EFFORT_INVENTORY.done():
-            levels = EFFORT_INVENTORY.result().get(model_id, ())
-            if effort in levels:
-                # Filled circles through the selected level; hollow circles for higher levels offered.
-                filled = levels.index(effort) + 1
-                lit = [span("●" * filled, TEAL)]
-                rest = len(levels) - filled
-                return lit + [span("○" * rest, TRACK)] if rest else lit
+        # A selection change triggers a fresh catalog. Known models can use the last one meanwhile.
+        EFFORT_INVENTORY.read(f"{model_id} {effort}")
+        levels = (EFFORT_INVENTORY.result or {}).get(model_id, ())
+        if effort in levels:
+            filled = levels.index(effort) + 1
+            lit = [span("●", color) for color in EFFORT_COLORS[:filled]]
+            if filled > len(lit):
+                lit.append(span("●" * (filled - len(lit)), EFFORT_COLORS[-1]))
+            rest = len(levels) - filled
+            return lit + [span("○" * rest, TRACK)] if rest else lit
     return [span(label(effort, 12), DIM)]
 
 
-def crew_fields(workers):
-    counts = Counter(state for state, _ in workers)
-    parts = []
-    running = [HARNESSES.get(backend, CREW_STATES["running"])
-               for state, backend in workers if state == "running"]
-    if running:
-        parts += [span(mark, color) for mark, color in running[:6]]
-        if len(running) > 6:
-            parts.append(span(f"+{len(running) - 6}", DIM))
+def crew_field(workers):
+    counts = Counter(state for state, _, _ in workers)
+    parts = [span("Crew", DIM)]
+    priorities = (*URGENT, "running")
+    active = [worker for worker in workers if worker[0] in priorities]
+    active.sort(key=lambda worker: priorities.index(worker[0]))
+    for state, backend, name in active[:2]:
+        mark, color = HARNESSES.get(backend, CREW_STATES["running"])
+        parts.append(span(f" {mark}", color))
+        if isinstance(name, str) and (short := label(name, 12)):
+            parts.append(span(short, "primary"))
+        if state in URGENT:
+            symbol, ink = CREW_STATES[state]
+            parts.append(span(f" {symbol} {state}", ink, bold=True))
+        counts[state] -= 1
     for state, (mark, color) in CREW_STATES.items():
-        if state not in URGENT and state != "running" and counts[state]:
-            if parts:
-                parts.append(" ")
-            parts.append(span(f"{mark}{counts[state]}", color))
-    badges = [{"type": "badge", "props": {"color": CREW_STATES[state][1]},
-               "children": [f"{CREW_STATES[state][0]}{counts[state]}"]}
-              for state in URGENT if counts[state]]
-    return ([item(*parts)] if parts else []) + badges
+        if counts[state]:
+            parts.append(span(f" {mark}{counts[state]}", color))
+    return section(*parts)
 
 
 def context_trend(thread_id, remaining, minute):
@@ -330,57 +458,77 @@ def render(state):
     now = int(time.time())
     context = (thread.get("usage") or {}).get("context") or {}
 
-    # Left: who is working, how hard, and where.
+    # Wrap between complete fields, keeping the session and its limits first.
     frames, ink = ORBIT.get(agent, ORBIT["ready"])
     model_name = label(model.get("display_name") or "Codex", 30) or "Codex"
-    model_name = re.sub(r"^GPT-(\d+(?:\.\d+)?)-?", r"\1 ", model_name).rstrip()
-    session = [span(frames[now % len(frames)], ink, bold=True), " ", span(model_name, TEAL, bold=True)]
+    model_name = re.sub(r"^GPT-(\d+(?:\.\d+)?)[ -]*", r"\1 ", model_name).rstrip()
+    session = [span(frames[now % len(frames)], ink, bold=True), " ", span(model_name, LAVENDER, bold=True)]
     if effort := effort_indicator(model):
         session += [" ", *effort]
-    if cwd:
-        directory = PurePath(cwd)
-        if name := label(directory.name or directory.anchor, 22):
-            session += ["  ", span(name, "primary")]
-    left = [item(*session)]
+    if model.get("service_tier") in ("fast", "priority"):
+        session.append(span(f" {BOLT}", AMBER))
+    fields = [item(*session)]
 
     thread_id = thread.get("id")
     busy = agent in {"working", "thinking", "waiting"}
-    if workers := NATIVE.read(thread_id, busy=busy) + CREW.read(thread_id, busy=busy):
-        left += crew_fields(workers)
+    if cwd:
+        directory = PurePath(cwd)
+        if name := label(directory.name or directory.anchor, 22):
+            fields.append(section(span(FOLDER, SKY), " ", span(name, "primary")))
+        fields.extend(GIT.read(cwd, busy=busy))
 
-    # Right: what is left to spend, this thread's context first.
-    right = []
+    if workers := NATIVE.read(thread_id, busy=busy) + CREW.read(thread_id, busy=busy):
+        fields.append(crew_field(workers))
+
     remaining = remaining_percent(context.get("used_percentage"))
     trend = context_trend(thread_id, remaining, now // 60)
     if remaining is not None:
-        right.append(item(*gauge("🧠", remaining, LAVENDER, width=6),
-                          *([" ", span(trend, LAVENDER)] if trend else [])))
+        color = ROSE if remaining <= 10 else AMBER if remaining <= 25 else SKY
+        meter = [span("Ctx ", DIM), span(f"{remaining}%", color, bold=True)]
+        size = context.get("context_window_size")
+        if type(size) is int and size > 0:
+            meter.append(span(f"/{size / 1000:.0f}k" if size >= 1000 else f"/{size}", DIM))
+        if trend:
+            meter.append(span(" " + trend, SKY))
+        fields.append(section(*meter))
+    cost = ((thread.get("usage") or {}).get("cost") or {}).get("total_cost_usd")
+    if type(cost) in (float, int) and 0 < cost < float("inf"):
+        fields.append(item(span(f"${cost:.2f}", GREEN)))
     limits = (state.get("account") or {}).get("rate_limits") or []
     codex_limit = next((limit for limit in limits if limit.get("limit_id") == "codex"), {})
     windows = []
     for key in ("primary_limit", "secondary_limit"):
         window = codex_limit.get(key) or {}
-        name = {300: "5h", 10080: "7d"}.get(window.get("window_minutes"))
+        name = WINDOWS.get(window.get("window_minutes"))
         remaining = remaining_percent(window.get("used_percent"))
         if name and remaining is not None:
             windows.append(gauge(name, remaining, TEAL, reset=countdown(window.get("resets_at"), now)))
     if windows:
-        right.append(item(span(HARNESSES["codex"][0], TEAL), " ", *joined(windows, "  ")))
-    first, extra = cached_quota_lines(ACCOUNTS.read(cwd))
-    right += first
-
-    line = {"type": "row", "props": {"gap": 3, "wrap": "wrap"},
-            "children": left + right}
+        fields.append(section(span(HARNESSES["codex"][0], TEAL), " ", *joined(windows, "  ")))
+    props = {"gap": 1, "rowGap": 0, "wrap": "wrap"}
+    tree = {"type": "row", "props": props, "children": fields}
+    lines = [tree]
+    budget = NODE_LIMIT - nodes(tree) - 3  # Column, outer row and spacer.
+    for groups in cached_quotas(quota_readings(cwd), now):
+        budget -= 1
+        visible = []
+        for group in groups:
+            budget -= nodes(group)
+            if budget < 0:
+                break
+            visible.append(group)
+        if not visible:
+            break
+        lines.append({"type": "row", "props": props, "children": visible})
+    if len(lines) > 1:
+        tree = {"type": "col", "props": {"gap": 0}, "children": lines}
     version = (state.get("app") or {}).get("cli_version", "").split("-", 1)[0].split(".")
     if (len(version) != 3 or not all(part.isascii() and part.isdecimal() for part in version)
             or tuple(map(int, version)) < (0, 175, 0)):
-        return plain(line)
-    if extra:
-        details = {"type": "row", "props": {"gap": 3, "wrap": "wrap"}, "children": extra}
-        tree = {"type": "col", "props": {"gap": 0}, "children": [line, details]}
-        if nodes(tree) <= NODE_LIMIT:
-            return tree
-    return line if nodes(line) <= NODE_LIMIT else plain(line)
+        return plain(tree)
+    # The pet overlays the last cells of every footer row. Reserve that edge before wrapping.
+    return {"type": "row", "props": {"gap": PET_COLUMNS, "wrap": "nowrap"},
+            "children": [tree, {"type": "spacer"}]}
 
 
 def respond(method, params):

@@ -13,6 +13,7 @@ export type CodexJob = {
   account: string // codex-auth number or agy login dir; '' for Claude jobs
   model: string
   effort: string
+  effortLevels?: string[]
   cwd: string
   running: boolean // runnerPid points to a live agent-bridge process
   isStale: boolean // live runner silent for bridge's default 15 min; root_wait is exempt
@@ -143,6 +144,7 @@ export async function scanCodex(
       id: job.id, owner: job.owner, name: job.name, title: job.title || job.name,
       dir: job.directory, backend: job.backend ?? 'unknown', account: job.account ?? '',
       model: job.model ?? '', effort: job.effort ?? '', cwd: job.cwd ?? '',
+      effortLevels: job.effort_levels ?? undefined,
       running: job.running, isStale: job.stall.state === 'stalled', lastEventAt,
       startedAt: job.started_at ? Date.parse(job.started_at) : undefined,
       awaitingRoot: job.awaiting_root, waitingForRoot: job.state === 'waiting_for_root',

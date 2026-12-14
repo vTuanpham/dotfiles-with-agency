@@ -13,7 +13,7 @@ from pathlib import Path
 
 from . import agy, agy_auth, codex, opencode
 from .models import loads
-from .readers import agy_quota, claude_quotas
+from .readers import CLAUDE_AUTH_ERRORS, agy_quota, claude_quotas
 
 ACCOUNTS = Path.home() / ".agy-accounts"
 TOKEN = Path(".gemini/antigravity-cli/antigravity-oauth-token")
@@ -115,18 +115,23 @@ def agy_observation(account, account_id, now=None):
         return None
 
 
+def _claude_auth(environ=None):
+    run = subprocess.run(["claude", "auth", "status", "--json"], capture_output=True,
+                         text=True, timeout=10, env=environ)
+    if run.returncode or len(run.stdout.encode()) > 65536:
+        raise ValueError("Claude auth status unavailable")
+    data = loads(run.stdout)
+    if type(data) is not dict or type(data.get("loggedIn")) is not bool:
+        raise ValueError("invalid Claude auth status")
+    return data
+
+
 def context():
     """Local profile hints, not a claim about an already-running session's identity."""
     quotas, errors = snapshot()
     profiles = {}
     try:
-        run = subprocess.run(["claude", "auth", "status", "--json"], capture_output=True,
-                             text=True, timeout=10)
-        if run.returncode or len(run.stdout.encode()) > 65536:
-            raise ValueError("Claude auth status unavailable")
-        data = loads(run.stdout)
-        if type(data) is not dict or type(data.get("loggedIn")) is not bool:
-            raise ValueError("invalid Claude auth status")
+        data = _claude_auth()
         profile = {"logged_in": data["loggedIn"]}
         for key in ("authMethod", "apiProvider", "subscriptionType"):
             value = data.get(key)
@@ -153,6 +158,16 @@ def refresh_codex(*, environ=None):
     return codex.decode(loads(run.stdout), time.time(), source_command="codex-auth list --api --json")
 
 
+def _matches_login(row, environ):
+    try:
+        auth = _claude_auth(environ)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return False
+    return (auth["loggedIn"] and auth.get("authMethod") == "claude.ai"
+            and all(isinstance(auth.get(key), str) and auth[key].strip() and auth[key] == row.get(field)
+                    for key, field in (("email", "email"), ("orgId", "organizationUuid"))))
+
+
 def refresh_claude(*, cache=None, environ=None):
     """Only this explicit refresh invokes cswap; snapshots never consume OAuth grants."""
     cache = CLAUDE_CACHE if cache is None else cache
@@ -161,12 +176,17 @@ def refresh_claude(*, cache=None, environ=None):
     if run.returncode or len(run.stdout.encode()) > 1048576:
         raise ValueError("Claude quota query failed")
     data = loads(run.stdout)
-    observations = claude_quotas(data, time.time())
+    now = time.time()
+    claude_quotas(data, now)
     # Persist only allowance fields, never addresses, aliases, credentials or vendor extras.
     public = {"schemaVersion": 1, "activeAccountNumber": data.get("activeAccountNumber"), "accounts": []}
     for row in data["accounts"]:
         account = {key: row[key] for key in
                    ("number", "active", "usageStatus", "usageFetchedAt", "disabled") if key in row}
+        if (row["active"] and not row.get("disabled")
+                and row["usageStatus"] in CLAUDE_AUTH_ERRORS
+                and _matches_login(row, environ)):
+            account["nativeLoginMatches"] = True
         usage = row.get("usage")
         if usage is None:
             account["usage"] = None
@@ -180,6 +200,7 @@ def refresh_claude(*, cache=None, environ=None):
                     for window in usage["scoped"]]
             account["usage"] = public_usage
         public["accounts"].append(account)
+    observations = claude_quotas(public, now)
     write_cache(cache, public)
     return observations
 

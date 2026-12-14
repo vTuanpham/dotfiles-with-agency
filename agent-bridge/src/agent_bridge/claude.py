@@ -10,6 +10,7 @@ import uuid
 from pathlib import Path
 
 from . import quota_pressure, worker_input
+from .claude_effort_hook import valid_level
 from .core import (
     MESSAGING_RULE,
     POLL,
@@ -327,8 +328,7 @@ def run(job, state, path, prompt, resume=False, compact=False):
                         except (ValueError, TypeError):
                             continue
                         if (isinstance(observed, dict) and observed.get("session") == state.get("sessionId")
-                                and isinstance(observed.get("effort"), str)
-                                and observed.get("effort") in {"low", "medium", "high", "xhigh", "max"}):
+                                and valid_level(observed.get("effort"))):
                             if state.get("effectiveEffort") != observed["effort"]:
                                 state["effectiveEffort"] = observed["effort"]
                                 save(path, state)

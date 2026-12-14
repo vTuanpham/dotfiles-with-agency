@@ -13,6 +13,7 @@ from .core import (
     POLL,
     capped,
     confirm_steer,
+    effort_levels,
     log,
     log_turn_started,
     route_to_peers,
@@ -60,6 +61,8 @@ def config_value(result, identifier):
 def offered(result, identifier):
     options = next((option.get("options") for option in result.get("configOptions", [])
                     if isinstance(option, dict) and option.get("id") == identifier), None) or []
+    if not isinstance(options, list):
+        return []
     return [item.get("value") if isinstance(item, dict) else item for item in options]
 
 
@@ -89,6 +92,7 @@ def record_settings(state, result):
         value = config_value(result, option)
         state[field] = (value if isinstance(value, str) and value and value == value.strip()
                         and value.isprintable() else None)
+    state["effortLevels"] = effort_levels(state, offered(result, "thought_level"))
 
 
 def reject(rpc, event, job):

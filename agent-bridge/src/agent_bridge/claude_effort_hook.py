@@ -2,7 +2,12 @@
 
 import json
 import os
+import re
 import sys
+
+
+def valid_level(value):
+    return isinstance(value, str) and re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]{0,63}", value) is not None
 
 
 def main():
@@ -11,7 +16,7 @@ def main():
         effort = event.get("effort")
         level = effort.get("level") if isinstance(effort, dict) else None
         session = event.get("session_id")
-        if (event.get("agent_id") or level not in {"low", "medium", "high", "xhigh", "max"}
+        if (event.get("agent_id") or not valid_level(level)
                 or not isinstance(session, str) or not session):
             return
         line = json.dumps({"session": session, "effort": level}, separators=(",", ":")) + "\n"

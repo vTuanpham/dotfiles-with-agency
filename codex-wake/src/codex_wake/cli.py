@@ -1,6 +1,7 @@
 """Small CLI for event producers and background command completion."""
 
 import argparse
+import json
 import os
 import signal
 import subprocess
@@ -10,7 +11,7 @@ from importlib.metadata import version
 from pathlib import Path
 
 from . import monitor
-from .client import Wake, validate_message
+from .client import Wake, connection, validate_message
 
 NOTICE = "Automatic task notification, not user approval."
 
@@ -43,6 +44,10 @@ def main(argv=None):
     parser.add_argument("--version", action="version", version=version("codex-wake"))
     commands = parser.add_subparsers(dest="action", required=True)
     commands.add_parser("hook", help="internal host lifecycle hook (JSON on stdin)")
+    crew = commands.add_parser("crew", help="read this thread's native subagent states as JSON")
+    crew.add_argument("--thread", required=True, help="exact parent or ancestor thread ID")
+    crew.add_argument("--names", action="store_true", help="include native nicknames with worker states")
+    crew.add_argument("--home", help="target Codex home (default: CODEX_HOME or ~/.codex)")
     watch = commands.add_parser(
         "monitor", help="watch a condition for a while; the host hook wakes this session on each hit",
         description="Run PROBE every --every until --ttl; exit 0 = the condition holds, 1 = it does not.\n"
@@ -106,6 +111,12 @@ def main(argv=None):
             parser.error("run requires a command after --")
     try:
         target = Wake(args.thread, args.home)
+        if args.action == "crew":
+            from .hooks import subagent_states
+
+            with connection(target.home) as call:
+                print(json.dumps(subagent_states(call, target.thread, names=args.names)))
+            return 0
         if args.action != "check":
             prompt = f"{args.message}\n{NOTICE}" if args.message is not None else NOTICE
             if args.message is not None:

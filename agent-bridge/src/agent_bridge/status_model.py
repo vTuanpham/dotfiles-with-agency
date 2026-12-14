@@ -194,6 +194,7 @@ class Job:
     native_observation: dict | None = None
     context_tokens: int | None = None  # the last request's prompt, when the harness reported it
     pending_switch: PendingSwitch | None = None
+    effort_levels: list[str] | None = None
 
 
 @dataclass(frozen=True)
@@ -289,7 +290,7 @@ class Snapshot:
     direct_messages: tuple[DirectMessage, ...]
     dependencies: tuple[Dependency, ...]
     errors: tuple[str, ...]
-    schema_minor: int = 6
+    schema_minor: int = 7
     unavailable_jobs: tuple[str, ...] = ()
     groups: tuple[WakeGroup, ...] = ()
     group_events: tuple[GroupNotice, ...] = ()

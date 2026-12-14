@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 import type { EngineInterface } from 'claude-code'
-import { effortTick } from '../hooks/register'
+import { effortTick, workerScale } from '../hooks/register'
 import type { EffortLevels } from '../hooks/sources/efforts'
 
 test('a slow or failed harness does not delay other effort meters or defer retries for six hours', async () => {
@@ -29,7 +29,7 @@ test('a slow or failed harness does not delay other effort meters or defer retri
     process: { run: async (args: string[]) => {
       const backend = args[3]!
       calls.push(backend)
-      if (backend === 'agy') await stalled
+      if (backend === 'opencode') await stalled
       return { exitCode: backend === 'claude' ? 1 : 0, isStdoutTruncated: false,
         stdout: JSON.stringify({ models: [{ id: 'model', efforts: ['low', 'medium', 'high'] }] }) }
     } },
@@ -37,14 +37,18 @@ test('a slow or failed harness does not delay other effort meters or defer retri
   const pending = effortTick($)
   await codexPublished
   expect(state.levels.codex?.model).toEqual(['low', 'medium', 'high'])
-  expect(state.levels.agy).toBeUndefined()
+  expect(state.levels.opencode).toBeUndefined()
   release()
   await pending
-  expect(calls.sort()).toEqual(['agy', 'claude', 'codex', 'opencode'])
+  expect(calls.sort()).toEqual(['claude', 'codex', 'opencode'])
   expect(state.levels.claude?.sonnet).toEqual(['low', 'medium', 'high'])
-  expect(state.levels.agy?.model).toEqual(['low', 'medium', 'high'])
   expect(state.levels.opencode?.model).toEqual(['low', 'medium', 'high'])
   expect(state.at + 6 * 60 * 60_000 - now).toBe(10 * 60_000)
   await effortTick($)
-  expect(calls).toHaveLength(4)
+  expect(calls).toHaveLength(3)
+  expect(workerScale($, state.levels, 'codex', 'model', 'medium', now)).toEqual(['low', 'medium', 'high'])
+  expect(calls).toHaveLength(3)
+  workerScale($, state.levels, 'codex', 'model', 'new-level', now)
+  workerScale($, state.levels, 'codex', 'model', 'new-level', now + 10)
+  expect(calls.slice(3)).toEqual(['codex'])
 })

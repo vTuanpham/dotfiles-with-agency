@@ -3,6 +3,7 @@ import re
 from collections import deque
 
 import pytest
+
 from agent_bridge import agy_acp, core
 
 
@@ -101,7 +102,8 @@ def test_active_prompt_is_steered_and_receipt_confirms_delivery(
             assert method == "session/new"
             return {"sessionId": "session", "configOptions": [
                 {"id": "model", "currentValue": "native-default"},
-                {"id": "thought_level", "currentValue": "high"}]}
+                {"id": "thought_level", "currentValue": "high",
+                 "options": [{"value": "low"}, {"value": "high"}, {"value": "new-level"}]}]}
 
         def send(self, value):
             if value.get("method") != "session/prompt":
@@ -151,6 +153,7 @@ def test_active_prompt_is_steered_and_receipt_confirms_delivery(
     assert events.count("steer_sent") == 2
     assert events.count("prompt_accepted") == 3
     assert state["effectiveEffort"] == ("medium" if update_settings else "high")
+    assert state["effortLevels"] == (None if update_settings else ["low", "high", "new-level"])
     assert state["resolvedModel"] == ("changed-model" if update_settings else "native-default")
     observed = [json.loads(line) for line in (job / "live.jsonl").read_text().splitlines()
                 if json.loads(line)["kind"] == "effort_observed"]

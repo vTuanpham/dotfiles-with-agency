@@ -6,6 +6,7 @@ type Event = { id: string; job: string; offset: number; kind: string; at: string
 type Job = {
   id: string; owner: string; name: string; title: string; directory: string
   backend: string | null; account: string | null; model: string | null; effort: string | null; cwd: string | null
+  effort_levels?: string[] | null
   running: boolean; state: string; reason: string; stall: { state: string; reason: string }
   last_event_at: string | null; started_at: string | null; finished_at: string | null
   awaiting_root: boolean; last_message: string | null; retired_at: string | null; log_identity: string
@@ -61,6 +62,9 @@ export function readSnapshot(text: string): BridgeSnapshot | undefined {
       || !['id', 'owner', 'name', 'title', 'directory', 'state', 'reason', 'log_identity', 'memory_cap'].every(k => str(j[k]))
       || !(j.memory_bytes === null || Number.isSafeInteger(j.memory_bytes) && number(j.memory_bytes))
       || !['backend', 'account', 'model', 'effort', 'cwd', 'last_message'].every(k => nullable(j[k]))
+      || !(j.effort_levels == null || Array.isArray(j.effort_levels)
+        && j.effort_levels.every(v => typeof v === 'string' && /^[\w-]+$/.test(v))
+        && new Set(j.effort_levels).size === j.effort_levels.length && j.effort_levels.includes(j.effort))
       || !['last_event_at', 'started_at', 'finished_at', 'retired_at'].every(k => maybeDate(j[k]))
       || typeof j.running !== 'boolean' || typeof j.awaiting_root !== 'boolean'
       || !(j.waiting === undefined || j.waiting === null || object(j.waiting) && ['command', 'peer', 'root', 'external', 'dependency'].includes(j.waiting.kind as string) && nullable(j.waiting.peer) && rfc3339(j.waiting.declared_at))

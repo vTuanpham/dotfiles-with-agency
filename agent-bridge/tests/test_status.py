@@ -90,6 +90,16 @@ def test_status_prefers_native_reported_effort_without_changing_request(world, b
     VALIDATE.validate(json.loads(json.dumps(snapshot.to_dict())))
 
 
+@pytest.mark.parametrize("options,valid", [
+    (["quiet", "steady", "deep"], True), (["quiet"], False), (["steady", "steady"], False), ([3], False),
+])
+def test_status_only_publishes_usable_worker_scales(world, options, valid):
+    job_at(world, backend="agy", resolvedModel="native-model", effectiveEffort="steady", effortLevels=options)
+    snapshot = status.Collector().collect()
+    assert snapshot.jobs[0].effort_levels == (options if valid else None)
+    VALIDATE.validate(json.loads(json.dumps(snapshot.to_dict())))
+
+
 def test_codex_status_recovers_omitted_defaults_from_its_own_native_thread_index(world):
     job = job_at(world, model=None, effort=None, threadId="worker")
     home = job / "home/codex"

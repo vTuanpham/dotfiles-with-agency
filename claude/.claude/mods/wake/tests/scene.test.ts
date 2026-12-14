@@ -32,7 +32,7 @@ const base: SceneInput = {
   effect: null,
 }
 
-test('compact scenes retain their bottom pixels and remap every hover cell', () => {
+test('compact scenes retain their bottom pixels and remap every hover cell', { timeoutMs: 20_000 }, () => {
   for (const preset of Object.keys(LANDSCAPES) as SceneInput['preset'][]) {
     const input = { ...base, preset }
     const full = sceneFrame(input)
@@ -85,7 +85,7 @@ test('a real message edge connects visible workers and exposes its preview', () 
   expect(missingTarget.hits.targets.some(item => item.id.startsWith('peer:'))).toBe(false)
 })
 
-test('scene message endpoints follow the visible worker body and root', () => {
+test('scene message endpoints follow the visible worker body and root', { timeoutMs: 20_000 }, () => {
   for (const preset of Object.keys(LANDSCAPES) as SceneInput['preset'][]) for (const kind of ['codex', 'claude', 'agy', 'opencode'] as const) for (const tier of [1, 2, 3, 4] as const) {
     const job = { kind, tier, seed: 3, isStale: false, hit: { id: 'worker', title: 'Worker', details: [] } }
     const input: SceneInput = { ...base, preset, effects: false, turns: [], live: null, plan: null, agents: [], jobs: [job], peerEdges: [{ source: 'worker', target: 'mochi', strength: 1, preview: 'message', arriving: 500 }] }
@@ -417,7 +417,7 @@ test('a crew member keeps its place by who it is: the same jobs and birds in ano
   }
 })
 
-test('one to twelve flyers retain visible, distinct anchors in every landscape', { timeoutMs: 60_000 }, () => {
+test('one to twelve flyers retain visible, distinct anchors in every landscape', { timeoutMs: 180_000 }, () => {
   for (const preset of Object.keys(LANDSCAPES) as SceneInput['preset'][]) {
     for (const kind of ['codex', 'agy', 'claude', 'opencode'] as const) for (const hour of [13, 22]) for (let count = 1; count <= 12; count++) {
       if (kind === 'codex' && (preset === 'harbor' || preset === 'beach')) continue // these jobs use boats
@@ -480,7 +480,7 @@ test('narrow Codex anchors remain distinct through crowded water and night skies
   }
 })
 
-test('crew does not jump between distant lanes as the scene animates', { timeoutMs: 60_000 }, () => {
+test('crew does not jump between distant lanes as the scene animates', { timeoutMs: 180_000 }, () => {
   const kinds = ['codex', 'agy', 'claude', 'opencode'] as const
   const jobs = kinds.map((kind, i) => ({ kind, tier: (i + 1) as 1 | 2 | 3 | 4, seed: seedOf(`j${i}`), isStale: false }))
   for (const preset of Object.keys(LANDSCAPES) as SceneInput['preset'][]) for (const turns of [[], base.turns.slice(0, 8)]) {

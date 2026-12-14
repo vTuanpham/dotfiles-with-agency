@@ -45,6 +45,8 @@ def decode(data, now, *, source_command=SOURCE):
         if type(refresh) is not dict or type(refresh.get("requested")) is not bool:
             raise ValueError("invalid Codex refresh status")
         refresh_status = text(refresh.get("status"))
+        if refresh_status == "http_error" and refresh.get("http_status") == 401:
+            refresh_status = "unauthorized"
         windows = []
         for name in ("primary", "secondary"):
             value = usage.get(name)

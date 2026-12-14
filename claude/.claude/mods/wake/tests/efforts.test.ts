@@ -8,20 +8,29 @@ test('effort levels come from the native inventory, never a fixed scale', () => 
   ] }))
   expect(codex['gpt-6.1-sol']).toEqual(['low', 'medium', 'high', 'xhigh', 'max', 'ultra'])
   expect(codex.mystery).toBeUndefined() // unknown stays unknown
-  // Antigravity puts the level in the model ID: sibling IDs give the scale, and a Gemini tops out at high
+  // Unordered sibling IDs alone cannot establish the order of a session's choices.
   const agy = readInventory('agy', JSON.stringify({ models: [
     { id: 'gemini-3.8-flash-high', efforts: null }, { id: 'gemini-3.8-flash-low', efforts: null }, { id: 'gemini-3.8-flash-medium', efforts: null },
   ] }))
-  expect(agy['gemini-3.8-flash']).toEqual(['low', 'medium', 'high'])
-  expect(effortDots('high', agy['gemini-3.8-flash-high'])).toBe('●●●')
+  expect(agy).toEqual({})
   expect(effortDots('high', codex['gpt-6.1-sol'])).toBe('●●●○○○')
-  // malformed input is rejected rather than coerced
-  expect(readInventory('codex', JSON.stringify({ models: [{ id: 'x', efforts: ['high', 'warp'] }] })).x).toBeUndefined()
+  for (const backend of ['codex', 'claude', 'opencode', 'agy']) {
+    const models = [{ id: 'x', model: 'resolved', efforts: ['quiet', 'warp', 'high'] }]
+    const next = readInventory(backend, JSON.stringify({ models }))
+    expect(effortDots('warp', next.x)).toBe('●●○')
+    if (backend === 'claude') expect(next.resolved).toEqual(next.x)
+  }
+  for (const efforts of [['high', 'high'], ['high', 1], ['high', '']])
+    expect(readInventory('codex', JSON.stringify({ models: [{ id: 'x', efforts }] })).x).toBeUndefined()
   expect(readInventory('codex', JSON.stringify({ nope: 1 }))).toEqual({})
 })
 
-test('a full Claude model ID finds its native alias, and an effort off the scale shows no meter', () => {
-  const claude = { claude: { opus: ['low', 'medium', 'high', 'xhigh', 'max'] } }
+test('a full Claude model ID uses only a proven binding, and an effort off the scale shows no meter', () => {
+  const claude = { claude: readInventory('claude', JSON.stringify({ models: [
+    { id: 'opus', model: 'claude-opus-5-5', efforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
+  ] })) }
+  expect(levelsFor(claude, 'claude', 'claude-opus-4-5')).toBeUndefined()
+  expect(levelsFor(claude, 'claude', 'claude-opus-5-5[1m]')).toEqual(claude.claude.opus)
   expect(levelsFor(claude, 'claude', 'claude-opus-5-5')).toEqual(['low', 'medium', 'high', 'xhigh', 'max'])
   expect(levelsFor(claude, 'claude', 'claude-haiku-5-5')).toBeUndefined()
   expect(effortDots('ultra', claude.claude.opus)).toBeUndefined()

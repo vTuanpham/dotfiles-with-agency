@@ -2,7 +2,8 @@ import type { EngineInterface } from 'claude-code'
 import type { WakeQuota } from '../../types'
 
 import { readAccountSnapshot } from './account-observations'
-import type { QuotaWindow } from './account-observations'
+import type { Quota, QuotaWindow } from './account-observations'
+import { rfc3339 } from './wire'
 
 function durationLabel(minutes: number | null | undefined): string | undefined {
   if (minutes == null) return undefined
@@ -29,9 +30,9 @@ const windowIdentity = (w: QuotaWindow) => JSON.stringify([w.pool_id, w.source_w
 export function jobLabel(backend: string, model: string, effort: string): { model: string; effort: string } {
   if (backend === 'codex') return { model: model.replace(/^gpt-[\d.]+-/, ''), effort }
   if (backend === 'opencode') return { model: model.replace(/^.*\//, '').replace(/[:-]free$/, ''), effort } // the model, not its provider path
-  const m = /^(.*?)(?:-(low|medium|high))?$/.exec(model)
-  const family = ['argon', 'flash', 'opus', 'sonnet'].find(f => model.includes(f)) ?? (m?.[1] ?? model)
-  return { model: family, effort: effort || (m?.[2] ?? '') }
+  if (!effort && backend === 'agy') return { model, effort }
+  const family = ['argon', 'flash', 'opus', 'sonnet'].find(f => model.includes(f)) ?? model
+  return { model: family, effort }
 }
 
 /** Model class by family; unknown is mid. Trailing effort words never count. */
@@ -73,16 +74,23 @@ export function quotaGroups(quotas: WakeQuota[]): { cli: WakeQuota['cli']; accou
   return out
 }
 
-/**
- * This session's own rate-limit windows, as the engine pushes them, applied to the active Claude account's row.
- * The session runs on the active login, so no process or lookup is needed; a window the row does not show is left alone.
- */
+/** Session limits can still be available when cswap has lost the active login. */
 export function applyMeasured(quotas: WakeQuota[], measured: readonly { kind: string; percentUsed: number; resetsAt?: string }[], now: string): WakeQuota[] {
   const label: Record<string, string> = { five_hour: 'h', seven_day: 'w' }
-  const windows = measured.filter(m => label[m.kind] !== undefined && Number.isFinite(m.percentUsed))
+  const windows = measured.filter(m => Object.hasOwn(label, m.kind) && Number.isFinite(m.percentUsed)
+    && m.percentUsed >= 0 && m.percentUsed <= 100
+    && (m.resetsAt === undefined || (rfc3339(m.resetsAt) && Date.parse(m.resetsAt) > Date.parse(now))))
   if (!windows.length) return quotas
   return quotas.map(q => {
-    if (q.cli !== 'claude' || !q.active || q.status !== undefined) return q
+    if (q.cli !== 'claude' || !q.active) return q
+    if (q.status === 'cswap stale' || q.refreshStatus === 'cswap stale') {
+      // A running conversation can outlive a profile switch. Keep its readings session-local.
+      return { ...q, account: 'session', status: undefined, refreshStatus: 'cswap stale',
+        freshness: undefined, observedAt: undefined, parts: windows.map(m => ({
+          label: label[m.kind]!, pct: Math.floor(100 - m.percentUsed), resets: m.resetsAt ?? null,
+        })) }
+    }
+    if (q.status !== undefined) return q
     const parts = q.parts.map(p => {
       const m = windows.find(w => label[w.kind] === p.label)
       return m ? { ...p, pct: Math.floor(Math.max(0, 100 - m.percentUsed)), resets: m.resetsAt ?? p.resets } : p
@@ -97,6 +105,15 @@ export function accountToolBackend(command: string): WakeQuota['cli'] | undefine
   return tool === 'cswap' ? 'claude' : tool === 'codex-auth' ? 'codex' : tool === 'agy-auth' ? 'agy' : undefined
 }
 
+const needsLogin = (status?: string | null) => status === 'unauthorized' || status === 'missing_auth'
+
+function accountStatus(q: Quota): string | undefined {
+  if (q.windows.some(w => w.remaining_percent !== null)) return q.status ?? undefined
+  if (needsLogin(q.last_refresh_status ?? q.refresh_status)
+    || ['relogin required', 'token expired', 'no credentials'].includes(q.status ?? '')) return 'sign in'
+  return q.status ?? undefined
+}
+
 export async function scanQuotas($: EngineInterface): Promise<{ quotas: WakeQuota[]; errors: string[] }> {
   const result = await $.process.run(['agent-accounts', 'snapshot'], { timeoutMs: 30_000 }).catch(() => undefined)
   const snapshot = result?.exitCode === 0 && !result.isStdoutTruncated ? readAccountSnapshot(result.stdout) : undefined
@@ -108,8 +125,7 @@ export async function scanQuotas($: EngineInterface): Promise<{ quotas: WakeQuot
     if (!identities.has(key)) identities.set(key, new Set())
     identities.get(key)!.add(windowIdentity(w))
   }
-  return { errors, quotas: quotas.filter(q => ['codex', 'agy', 'claude', 'opencode'].includes(q.backend)
-    && !(q.backend === 'opencode' && q.status === 'no Console workspace' && q.freshness === 'fresh' && !q.windows.length)).map(q => ({
+  return { errors, quotas: quotas.filter(q => ['codex', 'agy', 'claude', 'opencode'].includes(q.backend)).map(q => ({
     cli: q.backend as WakeQuota['cli'], account: q.account, plan: q.plan ?? '', active: q.active,
     parts: q.windows.map(w => {
       const compact = compactLabel(w)
@@ -120,7 +136,7 @@ export async function scanQuotas($: EngineInterface): Promise<{ quotas: WakeQuot
       return { label, pct: w.remaining_percent, resets: w.resets,
         name: w.group ? `${q.backend === 'opencode' ? (w.pool_id ? 'Console budget' : 'OpenCode Go') : w.group}${period ? ` · ${period}` : ''}`
           : ({ h: 'Five-hour', w: 'Weekly', m: 'Monthly', '5h': 'Five-hour', '7d': 'Weekly', '30d': 'Monthly' } as Record<string, string>)[w.label] ?? w.label }
-    }), status: q.status ?? undefined, freshness: q.freshness,
+    }), status: accountStatus(q), freshness: q.freshness,
     observedAt: q.observed_at ?? undefined,
     refreshStatus: (q.last_refresh_status ?? q.refresh_status) && !['ok', 'not_requested'].includes((q.last_refresh_status ?? q.refresh_status)!)
       ? (q.last_refresh_status ?? q.refresh_status)! : undefined,
@@ -136,7 +152,8 @@ export function quotaDetails(q: WakeQuota, now: number): string[] {
     return date.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', ...(date.getMinutes() ? { minute: '2-digit' } : {}) })
   }
   const lines = q.parts.map(part => `${part.name ?? part.label}: ${part.pct === null ? 'unknown' : `${part.pct}% left`}${part.resets ? ` · reset ${reset(part.resets)}` : ''}`)
-  if (q.status) lines.push(q.status)
+  if (q.status === 'cswap stale' || q.refreshStatus === 'cswap stale') lines.push('Claude signed in · refresh saved login with cswap add')
+  else if (q.status) lines.push(q.status)
   if (!lines.length) lines.push('Usage not reported')
   if (q.observedAt) {
     const at = Date.parse(q.observedAt)
@@ -145,6 +162,6 @@ export function quotaDetails(q: WakeQuota, now: number): string[] {
       lines.push(`Updated ${minutes < 1 ? 'just now' : minutes < 60 ? `${minutes}m ago` : minutes < 1440 ? `${Math.floor(minutes / 60)}h ago` : `${Math.floor(minutes / 1440)}d ago`}`)
     }
   }
-  if (q.refreshStatus) lines.push(q.refreshStatus === 'missing_auth' ? 'Sign-in needed' : 'Refresh unavailable')
+  if (q.refreshStatus && q.refreshStatus !== 'cswap stale' && q.status !== 'sign in') lines.push(needsLogin(q.refreshStatus) ? 'Sign-in needed' : 'Refresh unavailable')
   return lines
 }

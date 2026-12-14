@@ -46,6 +46,9 @@ def test_codex_failed_refresh_keeps_cached_windows_and_separate_failure(codex_da
     usage["refresh"] = {"requested": True, "status": "http_error"}
     quota = codex.decode(codex_data, NOW)[0]
     assert quota.windows and quota.status is None and quota.refresh_status == "http_error"
+    usage["refresh"]["http_status"] = 401
+    assert codex.decode(codex_data, NOW)[0].refresh_status == "unauthorized"
+    usage["refresh"]["http_status"] = 503
     usage.update(source="none", primary=None, secondary=None)
     quota = codex.decode(codex_data, NOW)[0]
     assert quota.status == "refresh http_error" and not quota.windows
@@ -112,9 +115,10 @@ def test_equal_native_fractions_and_resets_never_merge_distinct_pools_or_infer_m
     assert all(w.remaining_percent is None for w in agy_quota(cached, timestamp(RESET)).windows)
     cached["groups"][0]["buckets"][0]["remaining_fraction"] = 0.29
     assert agy_quota(cached, NOW).windows[0].remaining_percent == 29
-    cached["groups"][0]["buckets"][1].update(id="pool-a", window="five_hour")
-    windows = agy_quota(cached, NOW).windows
-    assert len(windows) == 2 and [w.window_minutes for w in windows] == [10080, 300]
+    for period in ("five_hour", "5h"):
+        cached["groups"][0]["buckets"][1].update(id="pool-a", window=period)
+        windows = agy_quota(cached, NOW).windows
+        assert [w.window_minutes for w in windows] == [10080, 300]
 
 
 def test_reported_exact_model_membership_is_preserved_without_family_expansion():

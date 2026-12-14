@@ -6,8 +6,8 @@ import { engine, job, snapshot } from './status-world'
 import { quotaLines, quotaText } from '../hooks/crew-row'
 
 test('every job reads cli-agnostic: short model family + effort', () => {
-  expect(jobLabel('agy', 'gemini-3.8-flash-high', '')).toEqual({ model: 'flash', effort: 'high' })
-  expect(jobLabel('agy', 'claude-opus-5-5-medium', '')).toEqual({ model: 'opus', effort: 'medium' })
+  expect(jobLabel('agy', 'gemini-3.8-flash-high', '')).toEqual({ model: 'gemini-3.8-flash-high', effort: '' })
+  expect(jobLabel('agy', 'claude-opus-5-5', 'future')).toEqual({ model: 'opus', effort: 'future' })
   expect(jobLabel('codex', 'gpt-6-luna', 'xhigh')).toEqual({ model: 'luna', effort: 'xhigh' })
   expect(jobLabel('claude', 'claude-sonnet-5-5', '')).toEqual({ model: 'sonnet', effort: '' })
   expect(jobLabel('claude', 'sonnet', 'high')).toEqual({ model: 'sonnet', effort: 'high' })
@@ -76,7 +76,7 @@ test('OpenCode usage and failed refresh diagnostics remain visible with valid wi
   expect(quotaDetails(result.quotas[0]!, Date.parse('2026-11-05T00:01:00Z'))).toEqual(['weekly: 42% left', 'Updated 1m ago', 'Refresh unavailable'])
 })
 
-test('account errors stay local and only a confirmed unmetered workspace is hidden', async () => {
+test('account errors stay local and an empty workspace has its own mark', async () => {
   const s = snapshot()
   const base = { backend: 'codex', plan: null, active: false, status: null, freshness: 'fresh' as const,
     windows: [{ label: 'w', remaining_percent: 50, resets: null }] }
@@ -86,11 +86,29 @@ test('account errors stay local and only a confirmed unmetered workspace is hidd
   s.errors = ['codex refresh failed']
   const $ = { process: { run: async () => ({ stdout: JSON.stringify(s), exitCode: 0, isStdoutTruncated: false }) } } as unknown as EngineInterface
   const { quotas } = await scanQuotas($)
-  expect(quotas.map(q => q.account)).toEqual(['01', '02', 'unknown'])
+  expect(quotas.map(q => q.account)).toEqual(['01', '02', 'location', 'unknown'])
+  expect(quotaText(quotas[2]!)).toContain('∅')
+  expect(quotaText(quotas[3]!)).toContain('~∅')
+  expect(quotaDetails(quotas[2]!, 0)).toEqual(['no Console workspace'])
   expect(quotaDetails(quotas[0]!, 0)).toEqual(['Weekly: 50% left'])
   expect(quotaDetails(quotas[1]!, 0)).toEqual(['Weekly: 50% left', 'Refresh unavailable'])
   expect(quotaLines(quotas.slice(0, 2), 120)).toHaveLength(1)
   expect(quotaLines(quotas.slice(0, 2), 120)[0]).toContain('02')
+})
+
+test('sign-in prompts replace expired readings but keep valid windows', async () => {
+  const s = snapshot()
+  const base = { backend: 'codex', plan: null, active: false, status: null, freshness: 'stale' as const,
+    last_refresh_status: 'unauthorized', windows: [{ label: 'm', remaining_percent: null, resets: null }] }
+  s.quotas = [{ ...base, account: '02' }, { ...base, account: '03' },
+    { ...base, account: '04', windows: [{ label: 'm', remaining_percent: 10, resets: null }] },
+    { ...base, backend: 'claude', account: '01', last_refresh_status: null, status: 'relogin required', windows: [] }]
+  const { quotas } = await scanQuotas(engine(s).$)
+  const line = quotaLines(quotas, 120).join(' ')
+  expect(line).toContain('02–03 ✕ sign in')
+  expect(line).toContain('04~! m10%')
+  expect(line).toContain('◆01 sign in')
+  expect(quotaDetails(quotas[2]!, 0)).toContain('Sign-in needed')
 })
 
 test('an elapsed Claude window stays visibly unknown beside its valid weekly reading', async () => {

@@ -1,6 +1,8 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { EngineInterface } from 'claude-code'
 import { quotaTick } from '../hooks/register'
+import { quotaDetails } from '../hooks/sources/accounts'
+import { quotaText } from '../hooks/crew-row'
 import type { WakeChip, WakeQuota } from '../types'
 import { job, snapshot } from './status-world'
 
@@ -43,6 +45,33 @@ test('periodic quotas update without a Bridge worker', async () => {
   expect((w.values.get('quotas') as WakeQuota[]).map(quota => [quota.account, quota.freshness])).toEqual([
     ['01', 'stale'], ['02', 'stale'],
   ])
+})
+
+test('a stale saved login uses the session limits across both snapshot reads until reset', async () => {
+  const w = quotaEngine()
+  const row = { ...w.s.quotas[0]!, backend: 'claude', status: 'cswap stale', active: true, windows: [] }
+  w.s.quotas = [row, { ...row, account: '02', active: false, status: 'relogin required' }]
+  let now = Date.parse('2026-12-14T08:00:00Z')
+  Object.assign(w.$, {
+    clock: { now: async () => now },
+    session: { usage: async () => ({ rateLimits: [
+      { kind: 'five_hour', percentUsed: 97, resetsAt: '2026-12-14T10:00:00Z' },
+      { kind: 'seven_day', percentUsed: 27, resetsAt: '2026-12-19T10:00:00Z' },
+      { kind: 'spend_limit', percentUsed: 45 }, { kind: 'five_hour', percentUsed: -1 },
+    ] }) },
+  })
+  const rows = () => w.values.get('quotas') as WakeQuota[]
+  await quotaTick(w.$)
+  expect(quotaText(rows()[0]!)).toContain('session*! h3%')
+  expect(quotaText(rows()[0]!)).toContain('w73%')
+  expect(quotaDetails(rows()[0]!, now).join(' ')).toContain('cswap add')
+  expect(quotaText(rows()[1]!)).toContain('02 sign in')
+  now = Date.parse('2026-12-14T10:00:00Z')
+  await quotaTick(w.$)
+  expect(rows()[0]!.parts.map(p => p.label)).toEqual(['w'])
+  now = Date.parse('2026-12-19T10:00:00Z')
+  await quotaTick(w.$)
+  expect(quotaText(rows()[0]!)).toContain('01* cswap stale')
 })
 
 test('publishes the snapshot before a slow refresh and never overlaps a second refresh', async () => {

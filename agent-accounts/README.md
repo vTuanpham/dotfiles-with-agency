@@ -32,6 +32,10 @@ model membership, so those fields stay unknown. Missing timestamps stay unknown;
 old cached percentages never describe a window after its reset.
 An API refresh failure is recorded separately from any still-valid cached windows.
 Claude refresh calls `cswap list --json`; it can query usage and renew credentials.
+If the active slot reports a login error, refresh compares its email and organization
+with `claude auth status --json`. A matching Claude.ai login produces `cswap stale`
+with no invented allowance. Only the match flag is cached. The reader never
+runs `cswap add` or changes the selected login.
 Snapshots remain offline. Account displays explicitly request a due refresh in
 the background, publish the cache immediately, and update again when it finishes.
 Concurrent displays share a lock and source cooldowns; a failed provider or AGY
@@ -93,6 +97,8 @@ Codex refresh uses `codex-auth list --api --json`; its native registry owns the
 usage cache. Failed refreshes leave valid cached windows visible. Last-attempt
 status is recorded separately and attached by stable account-key hash, so a failed
 account never adds a warning to another account or follows a reused row number.
+An HTTP 401 is recorded as `unauthorized` so both footers can distinguish a
+sign-in problem from a temporary service error.
 
 Refresh validates the selected account's result before atomically replacing its
 private quota cache. It never switches the active account. Refresh without

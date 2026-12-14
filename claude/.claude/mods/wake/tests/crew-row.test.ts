@@ -140,11 +140,14 @@ test('every width fits terminal cells even with wide text, emoji, links and mult
 test('known memory, freshness, effort and directed weighted peers render without fabricated values', () => {
   const row = crewRows([{ ...base, peers: [{ target: 'owner/reviewer', count: 3, lastAt: 9_000, outgoing: true }, { target: 'owner/other', count: 2, lastAt: 8_000, outgoing: false }] }], 20_000, 120)[0]!
   expect(row.family + ' ' + row.glyph).toBe('◈◑ ●')
-  expect(row.parts.find(part => part.column === 'effort')).toMatchObject({ text: ' –     ', hover: { lines: ['Effort: high', 'Model scale unavailable for this level'] } })
+  expect(row.parts.find(part => part.column === 'effort')).toMatchObject({ text: ' –', hover: { lines: ['Effort: high', 'Model scale unavailable for this level'] } })
   const scaled = (effortLevels: string[], effort = 'high') => crewRows([{ ...base, effort, effortLevels }], 20_000, 120)[0]!
   expect(scaled(['low', 'medium', 'high']).detail).toContain('●●●') // a model that tops out at high is full at high
   expect(scaled(['low', 'medium', 'high', 'xhigh', 'max', 'ultra']).detail).toContain('●●●○○○')
   expect(scaled(['low', 'medium', 'high']).effortSlot).toMatchObject({ lit: 3, total: 3 })
+  const extended = scaled(['low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent'], 'persistent')
+  expect(extended.effortSlot).toMatchObject({ lit: 7, total: 7, size: 7 })
+  expect(extended.detail).toContain('●●●●●●●')
   expect(scaled(['low', 'high', 'max'], 'medium').detail).not.toContain('medium')
   expect(scaled(['low', 'high', 'max'], 'medium').effortSlot).toBeUndefined()
   expect(row.detail).toContain('▰▰▱▱')
@@ -172,11 +175,17 @@ test('quota rows keep reset text attached to its account mark', () => {
   expect(quotaLines([quota], 80)).toEqual(['✦a1* Cw25%▰▱▱▱'])
 })
 
-test('quota rows reserve two cells per harness image at every width', () => {
+test('quota rows fit full logo fallback names and dividers without repeating a shared name', () => {
   const quotas = ['01', '02', '03'].map(account => ({ cli: 'codex' as const, account, plan: '', active: false, parts: [{ label: 'w', pct: 50, resets: null }] }))
+  const mixed = [{ ...quotas[0]!, active: true }, ...quotas.slice(1), { ...quotas[0]!, cli: 'agy' as const }]
   for (let width = 1; width <= 80; width++)
-    for (const row of quotaRows(quotas, width))
-      expect(cells(row.map(chunk => chunk.text).join('  ')) + row.length).toBeLessThanOrEqual(width)
+    for (const row of quotaRows(mixed, width)) {
+      const shown = row.map(({ text }, i) => {
+        const name = text.startsWith('✦') ? 'Antigravity ' : 'Codex '
+        return (i && row[i - 1]!.text[0] === text[0] ? '' : name) + text.slice(1)
+      })
+      expect(cells(shown.join(' │ '))).toBeLessThanOrEqual(width)
+    }
 })
 
 test('a wide terminal never truncates a title beside empty space, and a stale peer is not a link', () => {

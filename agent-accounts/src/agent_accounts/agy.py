@@ -60,7 +60,8 @@ def quota(data, now):
             label = text(bucket.get("name"))
             window = text(bucket["window"]) if bucket.get("window") is not None else None
             # These are native period enums, not subscription-plan rules.
-            length = minutes(bucket.get("window_minutes", {"weekly": 10080, "five_hour": 300}.get(window)))
+            period = {"weekly": 10080, "five_hour": 300, "5h": 300}.get(window)
+            length = minutes(bucket.get("window_minutes", period))
             key = (identity, window, length)
             if key in seen:
                 raise ValueError("duplicate AGY quota window")

@@ -15,7 +15,7 @@ import { summaryOf } from './summary'
 import { EXIT_MS } from './exits'
 import { CREW_CYCLE, crewTour } from './crew-tour'
 import { COLOR, readable, clock, commandHead, hash, isAnswerText, isTestCommand, lines, patchCounts, shortPath, span } from './util'
-import { CLASS_GLYPH, STATE_GLYPHS, stateOf, activityFlash, cells, harnessSpin, packetWindow, type RootCell, type RootLink, rootSpine, RootColumn, crewLayout, crewJobs, crewPage, crewRows, quotaMark, quotaRows, quotaText, truncate } from './crew-row'
+import { CLASS_GLYPH, HARNESS_NAME, STATE_GLYPHS, stateOf, activityFlash, cells, harnessSpin, packetWindow, type RootCell, type RootLink, rootSpine, RootColumn, crewLayout, crewJobs, crewPage, crewRows, quotaMark, quotaRows, quotaText, truncate } from './crew-row'
 import { type EffortLevels, effortDots, levelsFor, scanEfforts } from './sources/efforts'
 import { messagePreview, messageStatus, PeerMessageTracker } from './peer-messages'
 import { LOGOS, modelLogo } from './logos'
@@ -335,7 +335,15 @@ async function scanAgents($: EngineInterface) {
   const models = await read($, agentModels)
   const efforts = await read($, agentEfforts)
   const inherited = await read($, parentEffort)
-  const running: WakeAgent[] = live.map(agent => ({ id: agent.id, type: agent.type, description: agent.description, name: agent.name, status: agent.status as WakeAgent['status'], since: (old => (old && old.leftAt === undefined ? old.since : now))(prior.find(p => p.id === agent.id)), model: models[agent.id], effort: efforts[agent.id] ?? (inherited || undefined) }))
+  const running: WakeAgent[] = live.map(agent => {
+    const old = prior.find(p => p.id === agent.id)
+    // The last answered request includes any model fallback or effort cap. Absence means no effort was sent.
+    const effort = agent.lastRequest ? agent.lastRequest.effort
+      : efforts[agent.id] ?? agent.effort ?? (inherited || undefined)
+    return { id: agent.id, type: agent.type, description: agent.description, name: agent.name,
+      status: agent.status as WakeAgent['status'], since: old && old.leftAt === undefined ? old.since : now,
+      model: agent.lastRequest?.model ?? agent.model ?? models[agent.id], effort: effort?.toString() }
+  })
   // one that has just finished stays, marked, while its exit plays; the scene draws it and nothing else counts it
   const struck = await read($, interruptedAgents)
   const leaving = prior.filter(agent => !live.some(l => l.id === agent.id)).map(agent => ({ ...agent, leftAt: agent.leftAt ?? now, ...(struck[agent.id] ? { interrupted: true } : {}) })).filter(agent => now - agent.leftAt < EXIT_MS)
@@ -385,7 +393,8 @@ function pollCodex($: EngineInterface) {
     effortPoll = $.clock.every(EFFORT_RETRY_MS, () => void safely(() => effortTick($))) // cheap: the tick returns until the table is due
   }
   if (!quotaPoll) {
-    void safely(() => quotaTick($))
+    // Claude can cancel processes launched during startup, before the first prompt is ready.
+    $.clock.after(1_500, () => void safely(() => quotaTick($)))
     quotaPoll = $.clock.every(QUOTA_POLL_MS, () => void safely(() => quotaTick($)))
   }
 }
@@ -407,18 +416,31 @@ export async function resourceTick($: EngineInterface) {
   if (JSON.stringify(found) !== JSON.stringify(await read($, nativeResources))) await update($, nativeResources, () => found)
 }
 
+async function refreshScale($: EngineInterface, backend: string, previous: EffortLevels) {
+  const levels = await scanEfforts($, [backend], previous)
+  if (levels[backend] === previous[backend]) return false
+  await update($, effortLevels, current => ({ ...current, levels: { ...current.levels, [backend]: levels[backend]! } }))
+  return true
+}
+
+/** A newly observed level should not wait for the next scheduled inventory scan. */
+const missedScaleAt = new Map<string, number>()
+export function workerScale($: EngineInterface, levels: EffortLevels, backend: string, model: string, effort: string | undefined, now: number) {
+  const scale = levelsFor(levels, backend, model)
+  if (levels[backend] && model && effort && !scale?.includes(effort.toLowerCase())
+    && now - (missedScaleAt.get(backend) ?? -Infinity) >= 60_000) {
+    missedScaleAt.set(backend, now)
+    void safely(() => refreshScale($, backend, levels))
+  }
+  return scale
+}
+
 /** Which effort levels each model offers, from the native inventory: once on start, then a few times a day. */
 export async function effortTick($: EngineInterface, startup = false) {
   const known = await read($, effortLevels)
   const now = await $.clock.now()
   if (!startup && now - known.at < EFFORT_LEVELS_MS) return
-  const refreshed = await Promise.all(['codex', 'claude', 'agy', 'opencode'].map(async backend => {
-    const levels = await scanEfforts($, [backend], known.levels)
-    if (levels[backend] === known.levels[backend]) return false
-    // Publish each harness as it arrives; a slow inventory must not hide another one's meter.
-    await update($, effortLevels, current => ({ ...current, levels: { ...current.levels, [backend]: levels[backend]! } }))
-    return true
-  }))
+  const refreshed = await Promise.all(['codex', 'claude', 'opencode'].map(backend => refreshScale($, backend, known.levels)))
   await update($, effortLevels, current => ({ ...current,
     at: refreshed.every(Boolean) ? now : now - EFFORT_LEVELS_MS + EFFORT_RETRY_MS }))
 }
@@ -428,6 +450,10 @@ export async function quotaTick($: EngineInterface, forced?: WakeQuota['cli']) {
   const publish = async () => {
     const revision = ++quotaScanRevision
     const found = await scanQuotas($).catch(() => ({ quotas: [], errors: ['Account observations unavailable'] }))
+    if (found.quotas.some(q => q.cli === 'claude' && q.active && q.status === 'cswap stale')) {
+      const usage = await $.session.usage().catch(() => undefined)
+      if (usage) found.quotas = applyMeasured(found.quotas, usage.rateLimits, new Date(await $.clock.now()).toISOString())
+    }
     if (revision !== quotaScanRevision) return
     if (JSON.stringify(found.quotas) !== JSON.stringify(await read($, quotas))) await update($, quotas, () => found.quotas)
   }
@@ -554,7 +580,7 @@ async function scanBridgeTick($: EngineInterface) {
   const newPeerMessages = peerMessages.observe(peerScope, scan.jobs)
   const projectChips = (previous: WakeChip[]) => [...scan.jobs
     .filter(job => job.running || job.awaitingRoot || (job.finishedAt ?? 0) > now - 30 * 60_000)
-    .map(job => ({ id: job.id, owner: job.owner, name: job.name, title: titleOf(job), backend: job.backend, account: job.account, model: job.model, effort: job.effort, running: job.running, isStale: job.isStale, since: job.finishedAt ?? job.lastEventAt, startedAt: job.startedAt, ...passageStamps(previous.find(old => old.id === job.id), job, now), interrupted: job.interrupted || undefined, lastEventAt: job.eventKnown ? job.lastEventAt : undefined, activitySeenAt: (() => {
+    .map(job => ({ id: job.id, owner: job.owner, name: job.name, title: titleOf(job), backend: job.backend, account: job.account, model: job.model, effort: job.effort, effortLevels: job.effortLevels, running: job.running, isStale: job.isStale, since: job.finishedAt ?? job.lastEventAt, startedAt: job.startedAt, ...passageStamps(previous.find(old => old.id === job.id), job, now), interrupted: job.interrupted || undefined, lastEventAt: job.eventKnown ? job.lastEventAt : undefined, activitySeenAt: (() => {
       // When this view first saw the worker do something new; the first sight of a job is not an event.
       const oldJob = previous.find(old => old.id === job.id)
       const last = job.eventKnown ? job.lastEventAt : undefined
@@ -660,6 +686,7 @@ export const register: Register = on => {
     messageTrails.reset()
     await safely(async () => {
       resetSceneSelection()
+      $.clock.after(1_500, () => void safely(() => quotaTick($)))
       await update($, lastActivity, () => Date.now())
       await refreshSurroundings($)
     })
@@ -1082,7 +1109,7 @@ export const register: Register = on => {
     const rain = w ? nextRain(w.hours) : undefined
     const levels = (await read($, effortLevels)).levels
     const running = currentJobs
-      .map(job => ({ ...job, effortLevels: levelsFor(levels, job.backend, job.model) }))
+      .map(job => ({ ...job, effortLevels: job.effortLevels ?? workerScale($, levels, job.backend, job.model, job.effort, now) }))
     const weather = here ? (
       <Text>
         {sky && w ? <Text color={ink.yellow}>{String.fromCodePoint(sky.icon)} </Text> : <Text color={ink.subtle}>{G.pin} </Text>}
@@ -1120,7 +1147,7 @@ export const register: Register = on => {
       (agent.name ?? agent.description) + (resourceDetail(resourceRows, agent.id)?.text ?? '')), now, rowWidth)
     const bridgeRows = layout.rows, rowBox = rootColumn.next(layout.box, layout.snug, now)
     // a logo always keeps one cell of air before the text beside it
-    const logo = (backend: string, alt = ({ codex: 'Codex', agy: 'Antigravity', claude: 'Claude', opencode: 'OpenCode' } as Record<string, string>)[backend] ?? backend) => Image && LOGOS[backend]
+    const logo = (backend: string, alt = HARNESS_NAME[backend] ?? backend) => Image && LOGOS[backend]
       ? <Box flexDirection="row" flexShrink={0}><Image source={{ png: LOGOS[backend] }} columns={2} rows={1} alt={alt} /><Text> </Text></Box>
       : <Box width={3} flexShrink={0}><Text wrap="truncate-end">{alt}</Text></Box>
     // Scope links each metric to a card positioned against the whole row, keeping both edges inside the band.
@@ -1198,7 +1225,7 @@ export const register: Register = on => {
               <Text color={ink.subtle}> </Text>
               {(() => {
                 // the subagent's effort on its own model's scale (the parent's model when it reports none)
-                const scale = levelsFor(levels, 'claude', agent.model || parentModelId)
+                const scale = workerScale($, levels, 'claude', agent.model || parentModelId, agent.effort, now)
                 const dots = agent.effort ? effortDots(agent.effort, scale) : undefined
                 if (!dots) return <Box key={`wake-agent-effort-${index}`} position="relative" flexShrink={0} hover={popups.show('Effort', agent.effort ? [`Effort: ${agent.effort}`, 'Model scale unavailable for this level'] : ['Effort not reported'])}>
                   <Text color={ink.subtle}>–</Text>
@@ -1300,16 +1327,17 @@ export const register: Register = on => {
             // Each harness's run of accounts sits on its own faint tint with hard edges at the │ between harnesses;
             // remaining allowance reads by colour: green with plenty left, yellow getting low, red nearly gone.
             const tint = dimPeer(familyInk(quota.cli), floor ?? '#1e1e2e', 0.13)
-            const level = (pct: number) => pct >= 50 ? ink.green : pct >= 20 ? ink.yellow : ink.red
+            const meter = readable(tint)
+            const level = (pct: number) => pct >= 50 ? meter.green : pct >= 20 ? meter.yellow : meter.red
             const [head, ...tokens] = text.split(' ')
             const body = <Text>
-              <Text color={quota.active ? ink.text : ink.subtle} weight={quota.active ? 'bold' : undefined}>{head}</Text>
+              <Text color={quota.active ? meter.text : meter.subtext} weight={quota.active ? 'bold' : undefined}>{head}</Text>
               {tokens.map((token, k) => {
                 const part = quota.status ? undefined : quota.parts.find(part => part.pct !== null
                   && token.startsWith(`${part.label}${Math.round(part.pct)}%`))
                 return part
-                  ? <Text key={`part-${k}`}> <Text color={ink.subtle}>{part.label}</Text><Text color={level(part.pct!)}>{token.slice(part.label.length)}</Text></Text>
-                  : <Text key={`part-${k}`} color={ink.subtle}> {token}</Text>
+                  ? <Text key={`part-${k}`}> <Text color={meter.subtext}>{part.label}</Text><Text color={level(part.pct!)}>{token.slice(part.label.length)}</Text></Text>
+                  : <Text key={`part-${k}`} color={quota.status === 'sign in' || quota.status === 'cswap stale' ? meter.yellow : meter.subtext}> {token}</Text>
               })}
             </Text>
             return <Box key={`quota-${lineIndex}-${chunkIndex}`} flexDirection="row" position="relative" flexShrink={0} hover={popup}>

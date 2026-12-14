@@ -38,6 +38,15 @@ test('a retained event cursor prevents replay after dismissal and repairs duplic
   expect(values.get('bridgeCursor')).toEqual({ 'owner/a:reload-fixture': 30 })
 })
 
+test('AGY worker options follow session order and reject duplicate levels', async () => {
+  const s = snapshot()
+  s.jobs = [job({ backend: 'agy', effort: 'new', effort_levels: ['quiet', 'new', 'high'] })]
+  const result = await scanCodex(engine(s).$, {})
+  expect(result.jobs[0]?.effortLevels).toEqual(['quiet', 'new', 'high'])
+  s.jobs[0]!.effort_levels = ['new', 'new']
+  expect(readSnapshot(JSON.stringify(s))).toBeUndefined()
+})
+
 test('Bridge state is mapped without filesystem access or reclassifying waits', async () => {
   const s = snapshot()
   s.jobs = ['waiting_for_heavy', 'paused', 'retrying', 'blocked_on_question', 'waiting_for_root'].map((state, i) =>

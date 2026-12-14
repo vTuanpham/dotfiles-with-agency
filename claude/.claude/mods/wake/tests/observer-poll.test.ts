@@ -64,6 +64,8 @@ test('Bridge polls serialize event delivery and recover after status failure', a
 
 test('native worker list failure marks the last observation and recovery clears it', async () => {
   const values = new Map<string, unknown>()
+  const agent = { id: 'a', type: 'worker', description: 'review', status: 'running', model: 'original', effort: 'high',
+    lastRequest: { model: 'fallback', effort: 'quiet' as string | undefined } }
   let version = 1, failed = false
   const $ = {
     state: {
@@ -71,15 +73,18 @@ test('native worker list failure marks the last observation and recovery clears 
       set: async (ref: { key: string }, value: unknown) => { values.set(ref.key, value); return { isSet: true, version: ++version } },
     },
     clock: { now: async () => 1000 },
-    agent: { list: async () => { if (failed) throw new Error('offline'); return [{ id: 'a', type: 'worker', description: 'review', status: 'running' }] } },
+    agent: { list: async () => { if (failed) throw new Error('offline'); return [agent] } },
   } as unknown as EngineInterface
   await pollAgents($)
+  expect(values.get('subagents')).toMatchObject([{ model: 'fallback', effort: 'quiet' }])
   expect((values.get('subagents') as { unavailable?: boolean }[])[0]?.unavailable).toBeUndefined()
   failed = true
   await pollAgents($)
   expect((values.get('subagents') as { unavailable?: boolean }[])[0]?.unavailable).toBe(true)
   failed = false
+  agent.lastRequest.effort = undefined
   await pollAgents($)
+  expect((values.get('subagents') as { effort?: string }[])[0]?.effort).toBeUndefined()
   expect((values.get('subagents') as { unavailable?: boolean }[])[0]?.unavailable).toBeUndefined()
 })
 

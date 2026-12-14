@@ -36,24 +36,34 @@ stay in the live config; future chats use the native browser tools directly.
 
 ## Orbit status line
 
-Orbit shows a moving mark (`◌`, `○`, `◜◝◞◟`, `◇`, `◐◓◑◒`) beside the model name, filled effort
-circles (`●`) through the selected level and hollow circles (`○`) for higher levels available for
-the model (or the level name when the model's scale is unavailable), and the workspace folder.
+Orbit's moving mark follows the turn. Each effort circle represents one level in the order
+Codex reports for the selected model. Orbit checks the native catalog through `model-guide`
+on model or effort changes and every five minutes. It fills through the selected level
+(`●●●○○○`) and shows the level name if the scale is unknown. The lightning bolt marks
+fast mode. `Ctx` shows remaining context, window capacity and a minute-by-minute trend when it
+changes. Codex supplies the estimated thread cost when available. The folder, branch and bolt
+use Nerd Font glyphs. Git shows local ahead/behind counts (`↑↓`) and tracked changes (`●`).
 
-Active workers combine native Codex subagents from the local app server with the displayed thread's
-[Agent Bridge workers](../agent-bridge/src/agent_bridge/guide/status.md). Running workers use `◉`
-for native Codex, `◈` for Bridge Codex, `◆` for Claude, `✦` for Antigravity and `○` for OpenCode,
-showing up to six running marks and `+N` for the rest. Urgent states (`?N` for input, `!N` for
-stalled) appear as warning and danger badges.
+Crew combines native Codex subagents (`◉`) and the displayed thread's
+[Bridge workers](../agent-bridge/src/agent_bridge/guide/status.md). Up to two names appear,
+prioritizing input requests and stalls. Counts cover other workers, including retries (`↻`),
+waiting (`⌁`), ready results (`✓`), idle (`○`) and running (`●`).
 
-Next, Orbit shows remaining context (`🧠`) with a hairline gauge (`━━╸─`) and a sparkline
-as context changes across minute samples, followed by live Codex quota and cached Claude,
-Antigravity and OpenCode quota from [the same account snapshot as Wake](../agent-accounts/README.md)
-using matching harness colors. Bold aliases mark an active cached account, `~` means stale or
-unknown freshness, `?` means an unavailable reading, and `↻` marks a live reset countdown. Orbit
-reads the cache once per minute without refreshing accounts. Full-screen Codex wraps the footer and
-gives additional windows and accounts their own row. Inline mode shows the first row.
-The colored layout uses Codex 0.175 or later.
+Worker marks match the quotas for Codex (`◈`), Claude (`✳`), Antigravity (`✦`) and OpenCode
+(`◫`). Each provider groups its accounts together, active first. The first row shows
+live session limits. The account rows include every numbered Codex login, even when
+the active account and session have the same limits. The window labels are `h`
+for five hours, `w` for seven days and `m` for 30 days. A pool prefix such as `G·` (Gemini)
+or `3p·` applies to the adjoining windows. Each slanted cell represents a quarter of the
+allowance left. Orbit reads [the shared account cache](../agent-accounts/README.md)
+once a minute and checks for due refreshes in the background every five minutes.
+Bold aliases mark active accounts. A lock groups accounts needing sign-in. OpenCode
+shows `∅` when the current directory has no Console workspace. A `~` flags stale or
+undated data, `!` a failed refresh and `?` an unknown window.
+The reset countdown (`↻`) appears for live windows and cached windows at 10% or less with a known
+future reset. Orbit reserves ten columns on the right for the pet. Full-screen Codex wraps
+between fields with up to three visible rows. Inline mode shows the first row. The colored
+layout uses Codex 0.175 or later.
 
 After `./install.sh --apply links`, register the provider on the machine running the app server.
 

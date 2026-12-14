@@ -8,6 +8,7 @@ from .models import Quota, QuotaWindow, timestamp
 
 AGY_QUOTA_FRESH_SECONDS = 600
 CLAUDE_QUOTA_FRESH_SECONDS = 600
+CLAUDE_AUTH_ERRORS = {"relogin_required", "no_credentials", "token_expired"}
 
 
 def claude_quotas(data, now):
@@ -74,6 +75,8 @@ def claude_quotas(data, now):
         elif usage is not None:
             raise ValueError("unavailable Claude account carries actionable usage")
         state = ("disabled" if row.get("disabled", False) else
+                 "cswap stale" if row["active"] and row.get("nativeLoginMatches") is True
+                 and status in CLAUDE_AUTH_ERRORS else
                  None if status == "ok" else status.replace("_", " "))
         if not windows and state is None:
             state = "usage unknown"

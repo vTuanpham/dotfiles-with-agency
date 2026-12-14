@@ -6,19 +6,28 @@ Claude Code configuration under `~/.claude`. Each part has its own kind:
 
 | Part | Kind | Restore |
 | --- | --- | --- |
-| `settings.json`, status lines (`statusline-starship.sh` runs `statusline.py`; `subagent_statusline.py` draws the subagent rows) | Snapshot: holds this machine's paths | `install.sh --apply snapshots` copies what is missing on a new machine |
+| `settings.json`, status line (`statusline-starship.sh` runs `statusline.py`) | Snapshot | `install.sh --apply snapshots` copies missing files |
 | `CLAUDE.md` (`~/.claude/CLAUDE.md` links here; it imports the shared `~/.config/agents/AGENTS.md`), Bridge/Baton and the [pstack skills](../agents/README.md#engineering-skills) | Live link | `install.sh --apply links` |
 | Hook and plugin entries | Merged into the live `settings.json` | `install.sh --apply hooks` |
 | [Root stop safety net](.claude/hooks/README.md) | Script is a live link; entries merge into settings | `install.sh --apply links`, then `install.sh --apply hooks` |
 | [Wake mod](#wake-mod-live) | Live link; reloads as its files change | `install.sh --apply links` |
 
-The status line's first row shows effort as Wake's dots (`●●●○○`, one per level, lit up to the current one). Its second row
-shows context use, then **how long this session's prompt cache stays warm** (`cache 47m`, coloured as it runs down;
+The status line's first row shows effort as Wake's dots (`●●●○○`, one per level, lit up to the current one).
+It reads the selected level from Claude and the model's ordered choices from
+`model-guide models --backend claude --json`. A background lookup caches those
+choices for five minutes under `~/.cache/claude-statusline/`. A dash appears
+until a matching scale is available. The second row uses Claude's percentage
+against its [auto-compact window](https://code.claude.com/docs/en/model-config#default-auto-compact-thresholds).
+The window follows the environment override, local settings and the current
+documented auto default for native 1M models. Claude's payload omits the exact
+compact window. If the percentage contradicts the estimate, the size disappears.
+Check `/context` for launch overrides and the reserved compaction buffer.
+Next comes **how long this session's prompt cache stays warm** (`cache 47m`, coloured as it runs down;
 `cache cold` once it has lapsed), then the rate limits, cost and lines changed. A turn refreshes the cache, so the countdown restarts at each
 response. `statusline.py` uses Claude Code's native `prompt_cache` observation for
 warmth, lifetime and expiry. It leaves the segment out until caching is observed.
 See the [native statusline fields](https://code.claude.com/docs/en/statusline#prompt-cache-fields).
-Subagent rows retain their token count while the model's context size is being resolved.
+Wake renders native subagents in its [crew rows](#crew-and-quota-rows).
 
 ## Accounts
 
@@ -41,10 +50,14 @@ agent-accounts refresh --backend claude # update the shared allowance view
 Adding another account: use Claude's normal login flow, then `cswap add` again.
 Do not log out first: logout can revoke the saved account's refresh token.
 Account numbers are local to cswap; shared observations omit addresses and aliases.
-Wake uses each numbered account's cached allowance. If its windows have expired,
-run `agent-accounts refresh --backend claude` to fetch that account's usage through
-cswap; the next local Wake poll picks it up. A session reading is not substituted
-for a numbered account without verified identity.
+Wake refreshes due allowances through cswap. To retry after signing in and saving
+the login, run `agent-accounts refresh --backend claude`. Claude's main statusline
+reads this session's limits independently of the numbered accounts.
+
+If Claude is signed in but the matching saved login is stale, Wake shows
+the session's own remaining limits under `session*!` when available, or
+`cswap stale` before the first reading. Run `cswap add` from the default
+profile to update the matching slot, then refresh the shared allowance view.
 
 Switch between sessions; verify Claude's `/status` and reconnect Remote Control
 if it drops. Automatic rotation is not enabled. Before considering parallel
@@ -314,7 +327,10 @@ Wake looks at Bridge every five seconds while a worker runs and straight after a
 `watch` or `result`.
 A filling circle beside the harness mark (◔ ◑ ◕ ◉) shows the class, and effort is a row of
 dots on the model's own scale (`●●●○`, one per level it offers, lit up to the current one) for Bridge
-jobs and Claude subagents alike. A `–` means the meter is unavailable. Hover for the reported effort.
+jobs and Claude subagents alike. Wake refreshes the affected inventory when a worker
+reports an unfamiliar level. Antigravity workers supply the options from their
+Bridge session because the CLI model list has no effort ordering. A `–` means
+the meter is unavailable. Hover for the reported effort.
 Each row opens with the harness logo and, while the worker
 runs, the harness's own spinner (Codex orbits, agy twinkles, OpenCode's lantern flickers); the
 working headline's spinner follows the command: a shell spins, tests fill a gauge, edits grow a caret,
@@ -397,8 +413,10 @@ Hover for the window name, remaining allowance, reset time and last update. Refr
 failures appear there; the JSON account snapshot retains source metadata. The
 active-account mark describes the current CLI profile, not every running conversation.
 
-`*` marks the active account; `?` means its quota is unknown, and `~` marks a
-stale reading or one without a known sample time. Idle accounts of one CLI with the same
+`*` marks the active account, `?` an unknown quota, `~` a stale or undated reading
+and `!` a failed refresh. Accounts needing sign-in share a prompt when no usable
+windows remain. OpenCode shows `∅` for a directory without a Console workspace.
+Idle accounts of one CLI with the same
 numbers fold into a range (`02–06~ m0%`) however long ago each was read, because a window
 stays at its numbers until it resets; one stale reading marks the range.
 

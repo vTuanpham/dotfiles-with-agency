@@ -105,12 +105,15 @@ def test_effort_hook_keeps_only_main_agent_native_observations(tmp_path):
     for event in [
         {"session_id": "s", "effort": {"level": "high"}},
         {"session_id": "s", "agent_id": "child", "effort": {"level": "max"}},
-        {"session_id": "s", "effort": {"level": "invented"}},
+        {"session_id": "s", "effort": {"level": "future-mode"}},
+        {"session_id": "s", "effort": {"level": "bad\nvalue"}},
+        {"session_id": "s", "effort": {"level": 3}},
     ]:
         subprocess.run([sys.executable, str(script), str(output)], input=json.dumps(event),
                        text=True, check=True)
     assert [json.loads(line) for line in output.read_text().splitlines()] == [
         {"session": "s", "effort": "high"},
+        {"session": "s", "effort": "future-mode"},
     ]
 
 
@@ -124,11 +127,11 @@ def test_run_observes_only_current_claude_session_effort(monkeypatch, tmp_path):
         result = original(*args)
         if b'"subtype": "init"' in result:
             (tmp_path / "claude-effort.jsonl").write_text(
-                '{"session":"other","effort":"max"}\n{"session":"sid","effort":"medium"}\n')
+                '{"session":"other","effort":"max"}\n{"session":"sid","effort":"future-mode"}\n')
         return result
     monkeypatch.setattr(claude.os, "read", read)
     claude.run(tmp_path, state, path, "start")
-    assert state["effectiveEffort"] == "medium"
+    assert state["effectiveEffort"] == "future-mode"
     assert state["resolvedModel"] == "native-model"
 
 

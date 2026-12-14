@@ -183,6 +183,15 @@ def log(job, kind, level=None, **fields):
     )
 
 
+def effort_levels(state, values):
+    """Only advertise a native scale that contains this model's observed setting."""
+    if (state.get("resolvedModel") and isinstance(values, list)
+            and all(isinstance(v, str) and re.fullmatch(r"[\w-]+", v) for v in values)
+            and len(set(values)) == len(values) and state.get("effectiveEffort") in values):
+        return values
+    return None
+
+
 def log_turn_started(job, state, turn_id):
     log(job, "turn_started", turnId=turn_id, backend=state.get("backend"),
         requestedModel=state.get("model"), resolvedModel=state.get("resolvedModel"),

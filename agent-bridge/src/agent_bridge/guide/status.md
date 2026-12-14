@@ -17,6 +17,8 @@ and in-flight tools; `schema_minor: 3` adds bounded direct-message previews. Old
 `schema_minor: 5` adds the latest observed native event after a worker request.
 `schema_minor: 6` adds a pending model/effort switch and projects compact-turn
 completion as `compaction_turn_completed`, separate from completed worker work.
+`schema_minor: 7` adds `jobs[].effort_levels` in the order reported by the
+worker session. It is null when the session supplies no usable scale.
 Readers ignore unknown fields at every level and reject unsupported
 `schema_version` values. Incompatible changes require another version. Unknown
 readings are `null`, not guessed zeroes. `errors` identifies unavailable/rejected

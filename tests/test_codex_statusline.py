@@ -82,14 +82,15 @@ class OrbitTests(unittest.TestCase):
         activity, *content = leaves(trees[0])
         self.assertIn(activity, list("◐◓◑◒"))
         self.assertEqual(content, [
-            "Test Model", "high", "observatory",
-            "🧠", "━━", "────", "37%",
-            "◈", "5h", "╸", "───", "17%", "↻1h10m", "7d", "────", "0%",
+            "Test Model", "high", "┊ ", chr(0xF07C), "observatory", "┊ ", "Ctx ", "37%",
+            "┊ ", "◈", "h ", "17%", "▰", "▱▱▱", " ↻1h10m", "w ", "0%", "▱▱▱▱",
         ])
-        self.assertEqual(trees[1], "○ Other Model  newproject")
-        self.assertEqual(trees[0]["type"], "row")
-        self.assertEqual([child["type"] for child in trees[0]["children"]], ["text", "text", "text"])
-        codex = trees[0]["children"][2]["children"]
+        self.assertEqual(trees[1], f"○ Other Model ┊ {chr(0xF07C)} newproject")
+        line, margin = trees[0]["children"]
+        self.assertEqual(margin["type"], "spacer")
+        self.assertEqual(trees[0]["props"], {"wrap": "nowrap", "gap": 10})
+        self.assertEqual(line["props"]["rowGap"], 0)
+        codex = line["children"][-1]["children"]
         percents = {node["children"][0]: node["props"]["color"] for node in codex
                     if isinstance(node, dict) and node["children"][0].endswith("%")}
         self.assertEqual(percents, {"17%": "#f9e2af", "0%": "#f38ba8"})
@@ -103,7 +104,7 @@ class OrbitTests(unittest.TestCase):
                 {"id": "theirs", "root_backend": "claude", "root_session_id": "one"},
             ],
             "jobs": [
-                {"owner": owner, "backend": "claude", "state": state, "stall": {"state": stall},
+                {"owner": owner, "backend": "claude", "name": "audit", "state": state, "stall": {"state": stall},
                  "retired_at": retired, "awaiting_root": awaiting}
                 for owner, state, stall, retired, awaiting in (
                     ("ours", "blocked_on_question", "ok", None, False),
@@ -122,7 +123,7 @@ class OrbitTests(unittest.TestCase):
         two = {"app": {"cli_version": "0.175.0"}, "thread": {"id": "two"}}
         def probe(command, **_):
             if command[0] == "codex-wake":
-                value = ["running", "idle"] if command[-1] == "one" else []
+                value = [{"state": "running", "name": "Nova"}, {"state": "idle"}] if command[-1] == "one" else []
             else:
                 value = snapshot
             return subprocess.CompletedProcess(command, 0, stdout=json.dumps(value))
@@ -131,9 +132,12 @@ class OrbitTests(unittest.TestCase):
             self.assertEqual(leaves(orbit.render(one)), ["○", "Codex"])
             orbit.CREW.pending.result(timeout=2)
             orbit.NATIVE.pending.result(timeout=2)
-            self.assertEqual(leaves(orbit.render(one)), [
-                "○", "Codex", "◉", "◆", "↻1", "⌁1", "✓1", "○1", "?2", "!1",
-            ])
+            crew = orbit.plain(orbit.render(one))
+            self.assertIn("Crew ✳audit ? input", crew)
+            self.assertIn("!1 ↻1 ⌁1 ✓1 ○1 ●2", crew)
+            self.assertEqual(orbit.plain(orbit.crew_field([("running", "native", "Nova"),
+                                                          ("running", "claude", "audit")])),
+                             "┊ Crew ◉Nova ✳audit")
             self.assertIn(["--root", "codex:one"], [item.args[0][-2:] for item in run.call_args_list])
             self.assertIn(["--thread", "one"], [item.args[0][-2:] for item in run.call_args_list])
             self.assertEqual(leaves(orbit.render(two)), ["○", "Codex"])
@@ -145,12 +149,21 @@ class OrbitTests(unittest.TestCase):
         with patch.object(orbit.subprocess, "run", return_value=probe):
             model = {"id": "test", "reasoning_level": "high"}
             orbit.effort_indicator(model)
-            orbit.EFFORT_INVENTORY.result(timeout=2)
+            orbit.EFFORT_INVENTORY.pending.result(timeout=2)
             indicator = orbit.effort_indicator(model)
-            self.assertEqual([node["children"][0] for node in indicator], ["●●●", "○○○"])
-            self.assertEqual([node["props"]["color"] for node in indicator], ["#94e2d5", "#585b70"])
+            self.assertEqual(orbit.plain(orbit.item(*indicator)), "●●●○○○")
+            self.assertEqual([node["props"]["color"] for node in indicator],
+                             [orbit.TEAL, orbit.GREEN, orbit.AMBER, orbit.TRACK])
+            inventory["models"][0]["efforts"] = ["quiet", "high", "deep", "steady", "a", "b", "c", "d", "e"]
+            probe.stdout = json.dumps(inventory)
+            model["reasoning_level"] = "d"
+            self.assertEqual(leaves(orbit.item(*orbit.effort_indicator(model))), ["d"])
+            orbit.EFFORT_INVENTORY.pending.result(timeout=2)
+            self.assertEqual(orbit.plain(orbit.item(*orbit.effort_indicator(model))), "●●●●●●●●○")
+            model["reasoning_level"] = "high"
+            self.assertEqual(orbit.plain(orbit.item(*orbit.effort_indicator(model))), "●●○○○○○○○")
             self.assertEqual(leaves(orbit.item(*orbit.effort_indicator({**model, "id": "unknown"}))), ["high"])
-        orbit.EXECUTOR.shutdown()
+            orbit.EXECUTOR.shutdown()
         self.assertEqual(orbit.context_trend("one", 99, 1), "")
         self.assertEqual(orbit.context_trend("one", 75, 2), "█▁")
         self.assertEqual(orbit.context_trend("two", 80, 3), "")
@@ -165,15 +178,64 @@ class OrbitTests(unittest.TestCase):
             "windows": [
                 {"label": "gemini-weekly", "window_minutes": 10080, "pool_id": "gemini-weekly",
                  "source_window": "weekly", "remaining_percent": 100},
-                {"label": "3p-5h", "pool_id": "3p-5h", "source_window": "5h", "remaining_percent": 1},
+                {"label": "3p-5h", "pool_id": "3p-5h", "source_window": "5h", "remaining_percent": 1,
+                 "resets": "2026-01-01T01:00:00Z"},
             ],
         }, {"backend": "opencode", "account": "current", "active": False, "freshness": "unknown", "windows": []})
-        first, extra = orbit.cached_quota_lines(accounts)
-        self.assertEqual([orbit.plain(node) for node in first],
-                         ["◆01~ 5h ?", "✦a1 G.7d ━━━━ 100%", "○~ ?"])
-        self.assertEqual([orbit.plain(node) for node in extra], ["✦a1 3p.5h ──── 1%"])
-        active, inactive = first[0]["children"][1], first[1]["children"][1]
+        groups, = orbit.cached_quotas(accounts, 1767225600)
+        self.assertEqual([orbit.plain(node) for node in groups],
+                         ["✳ Claude 01~ h ?", "┊ ✦ Agy a1 G·w 100% ▰▰▰▰  3p·h 1% ▱▱▱▱ ↻1h00m", "┊ ◫ OpenCode ?"])
+        active, inactive = groups[0]["children"][1], groups[1]["children"][2]
         self.assertEqual((active["props"]["weight"], inactive["props"]["weight"]), ("bold", "normal"))
+        second = {**accounts[1], "account": "a2", "windows": [{"label": "7d", "remaining_percent": 42}]}
+        accounts[1]["windows"].extend([
+            {"label": "weekly", "pool_id": "3p-weekly", "source_window": "weekly", "remaining_percent": 50},
+            {"label": "5h", "pool_id": "3p-5h", "source_window": "5h", "remaining_percent": 25},
+        ])
+        compact, expanded = orbit.cached_quotas((*accounts, second), 1767225600)
+        self.assertEqual(list(map(orbit.plain, compact)), ["✳ Claude 01~ h ?", "┊ ◫ OpenCode ?"])
+        grouped = " ".join(map(orbit.plain, expanded))
+        self.assertEqual(grouped.count("Agy"), 1)
+        self.assertEqual(grouped.count("a1"), 1)
+        self.assertIn("3p·w 50% ▰▰▱▱ h 25%", grouped)
+        self.assertLess(grouped.index("h 25%"), grouped.index("a2"))
+        self.assertTrue(grouped.endswith("a2 w 42% ▰▰▱▱"))
+
+    def test_quota_cache_then_due_refresh_and_account_states(self):
+        orbit = load_orbit()
+        base = {"backend": "codex", "account": "01", "active": True, "freshness": "stale",
+                "windows": [{"label": "7d", "remaining_percent": None}]}
+        blocked = {**base, "active": False, "last_refresh_status": "unauthorized"}
+        current = {**base, "freshness": "fresh", "windows": [{"label": "7d", "remaining_percent": 83}]}
+        readings = [current, {**blocked, "account": "02"}, {**blocked, "account": "03"},
+                    {**base, "backend": "claude", "windows": [], "status": "relogin required"},
+                    {**current, "backend": "opencode", "windows": [], "status": "no Console workspace"}]
+
+        def probe(command, **kwargs):
+            self.assertEqual(kwargs["cwd"], "/work")
+            rows = readings if command[1] == "refresh" else [base]
+            return subprocess.CompletedProcess(command, 0, stdout=json.dumps({"schema_version": 1, "quotas": rows}))
+
+        with patch.object(orbit.subprocess, "run", side_effect=probe) as run:
+            self.assertEqual(orbit.quota_readings("/work"), ())
+            orbit.ACCOUNTS.pending.result(timeout=2)
+            orbit.REFRESH.pending.result(timeout=2)
+            result = orbit.quota_readings("/work")
+            self.assertEqual(result, tuple(readings))
+            self.assertCountEqual([call.args[0] for call in run.call_args_list], [
+                ["agent-accounts", "snapshot"], ["agent-accounts", "refresh", "--backend", "all", "--if-stale"],
+            ])
+        orbit.EXECUTOR.shutdown()
+        groups, = orbit.cached_quotas(result, 0)
+        line = " ".join(map(orbit.plain, groups))
+        self.assertIn("Codex 01 w 83% ▰▰▰▱", line)
+        self.assertIn("02 03", line)
+        self.assertEqual(line.count("sign in"), 2)
+        self.assertEqual(orbit.account_issue({**readings[-2], "status": "cswap stale"})[0], "↻ cswap add")
+        self.assertIn("OpenCode ∅", line)
+        self.assertEqual(orbit.account_issue({**readings[-1], "freshness": "stale"})[0], "~∅")
+        self.assertEqual(orbit.account_issue({**readings[-2], "status": "no credentials"}), orbit.account_issue(readings[-2]))
+        self.assertNotIn("?", line)
 
     def test_many_accounts_stay_within_the_node_limit(self):
         orbit = load_orbit()
@@ -182,11 +244,23 @@ class OrbitTests(unittest.TestCase):
             "windows": [{"label": "5h", "window_minutes": 300, "remaining_percent": 50}] * 4,
         } for index in range(20))
         state = {"app": {"cli_version": "0.175.0"}, "thread": {"workspace": {"cwd": "/work"}}}
-        with patch.object(orbit.ACCOUNTS, "read", return_value=accounts):
+        with patch.object(orbit, "quota_readings", return_value=accounts):
             tree = orbit.render(state)
         orbit.EXECUTOR.shutdown()
-        self.assertEqual(tree["type"], "row")
+        self.assertEqual(tree["children"][0]["type"], "col")
+        self.assertIn("Claude 00", orbit.plain(tree))
         self.assertLessEqual(orbit.nodes(tree), orbit.NODE_LIMIT)
+
+    def test_workspace_and_usage(self):
+        orbit = load_orbit()
+        output = b"# branch.head sky\n# branch.ab +2 -3\n1 .M tracked\n2 R. renamed\nu UU conflict\n"
+        with patch.object(orbit.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, output)):
+            branch, = orbit.git_status("/work")
+        self.assertEqual(orbit.plain(branch), f"{orbit.BRANCH} sky ↑2 ↓3 ●3")
+        thread = {"model": {"display_name": "GPT-6.2 Sol", "service_tier": "fast"},
+                  "usage": {"context": {"used_percentage": 10, "context_window_size": 272000},
+                            "cost": {"total_cost_usd": 1.59}}}
+        self.assertEqual(orbit.render({"thread": thread}), f"○ 6.2 Sol {orbit.BOLT} ┊ Ctx 90%/272k $1.59")
 
 
 if __name__ == "__main__":

@@ -54,10 +54,6 @@
     "command": "~/.claude/statusline-starship.sh",
     "refreshInterval": 1
   },
-  "subagentStatusLine": {
-    "type": "command",
-    "command": "python3 -I ~/.claude/subagent_statusline.py"
-  },
   "enabledPlugins": {
     "ponytail@ponytail": true
   },
