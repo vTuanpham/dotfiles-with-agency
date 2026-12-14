@@ -35,8 +35,8 @@ enforced contract or native tool behavior when it can replace a remembered rule.
 
 ## Shared tools
 
-- `model-selection`: model/effort choices for main sessions or workers, backed by
-  `model-guide` and its independently maintained references.
+- `model-selection` uses `model-guide suggest --task` to choose a harness,
+  model and effort for a session or worker within known access limits.
 - `delegation`: shared worker planning and verification, with native harness
   references loaded only when needed. Bridge is its cross-harness execution route.
 - `agent-bridge`: root coordination across harnesses. Its skill routes to

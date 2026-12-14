@@ -78,7 +78,7 @@ def with_observations(source):
     raw = source.get("raw")
     if type(raw) is not dict or "data" not in raw:
         return source
-    retained = {identifier: index_facts(row, options)
+    retained = {identifier: {**index_facts(row, options), "effort": coverage.setting(row["name"])}
                 for row, identifier, options in records(raw)}
     return {**source, "measurements": [
         {**row, **retained[row["source_id"]]} if row.get("source_id") in retained

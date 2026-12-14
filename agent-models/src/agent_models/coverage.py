@@ -4,9 +4,8 @@ import re
 from functools import lru_cache
 
 UNSPECIFIED = object()
-EFFORT_LABEL = (r"minimal|low|medium|high|xhigh|max|ultra|adaptive|deep|instant|thinking|non-thinking|"
-                r"reasoning|non-reasoning|enabled|disabled|none|default")
-RUN_SETTING = re.compile(r" \(((?:" + EFFORT_LABEL + r")(?:(?: with |, )[^()]*Fallback)?)\)$", re.I)
+# A trailing word is a candidate only. The native catalog decides whether it is selectable.
+RUN_SETTING = re.compile(r" \(([a-z][a-z0-9_-]{0,63}(?:(?: with |, )[^()]*Fallback)?)\)$", re.I)
 
 
 @lru_cache(maxsize=8192)
@@ -37,8 +36,18 @@ def setting(label, effort=UNSPECIFIED):
     return value if value and value != "default" and re.fullmatch(r"[\w-]+", value) else None
 
 
+def bundled(model, label):
+    """Some native IDs include the complete setting and expose no separate control."""
+    return (model.get("efforts") is None and RUN_SETTING.search(label) is not None
+            and benchmark_key(model) == key(label.rsplit("/", 1)[-1]))
+
+
 def supported(model, label, effort=UNSPECIFIED):
     value = setting(label, effort)
+    if bundled(model, label):
+        return None
+    if RUN_SETTING.search(label) and (model.get("efforts") is None or value is None):
+        return False  # A variant or precision suffix alone cannot establish a base-model match.
     return (value in [e.casefold() for e in model["efforts"]]
             if value and model["efforts"] is not None else None)
 
@@ -53,11 +62,13 @@ def model_key(label):
 def matches(model, label):
     # Provider routing and parenthesized run settings are not model identity.
     # A native ID can also name the complete bundled setting (e.g. Flash-High).
-    return benchmark_key(model) in (model_key(label), key(label.rsplit("/", 1)[-1]))
+    identity = benchmark_key(model)
+    return identity == key(label.rsplit("/", 1)[-1]) or (
+        identity == model_key(label) and ("efforts" not in model or supported(model, label) is not False))
 
 
 def benchmark_key(model):
-    return model_key(model.get("benchmark_model", model["model"]))
+    return key(model.get("benchmark_model", model["model"]).rsplit("/", 1)[-1])
 
 
 def canonical_catalog(catalog, preferred=None):

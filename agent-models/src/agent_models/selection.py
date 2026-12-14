@@ -71,7 +71,8 @@ def fact(row, source, retrieved, backend):
         "hardware", "source_id", "speed", "caveat", "cost_kind", "model_metadata")})
     result.update(url=source.get("url"), version=source.get("version"),
                   release=source.get("release", source.get("published")),
-                  retrieved=source.get("retrieved", retrieved))
+                  retrieved=source.get("retrieved", retrieved),
+                  stale=source.get("stale", False) or row.get("stale", False))
     result["cost_basis"] = row.get("cost_basis") or (
         f"USD/published run ({row['cost_kind']})" if row.get("cost_kind") else None)
     result["time_basis"] = row.get("time_basis") or (
@@ -93,7 +94,7 @@ def route_context(model):
 def meets(row, max_usd, max_seconds):
     return ((max_usd is None or (row["cost"] is not None and row["cost_kind"] != "floor"
                                 and row["cost"] <= max_usd))
-            and (max_seconds is None or (row["seconds"] is not None and row["seconds"] <= max_seconds)))
+            and (max_seconds is None or (row["seconds"] is not None and 0 < row["seconds"] <= max_seconds)))
 
 
 def suggest(evidence, catalog, *, choice=None, effort=None, context=None, task=None,
@@ -151,7 +152,7 @@ def suggest(evidence, catalog, *, choice=None, effort=None, context=None, task=N
                   "effort_restriction": model["effort_restriction"], "requested_effort": effort,
                   "account_context": context.get("accounts", {}).get(backend, {}),
                   "evidence": [], "other_effort_evidence": [], "problems": []}
-        if model["efforts"] == []:
+        if model["efforts"] == [] or (model["effort_restriction"] and model["efforts"] is None):
             option["admission"] = "excluded: no permitted native effort"
         if effort and (model["efforts"] is None or effort not in model["efforts"]):
             option["problems"].append("Explicit effort unsupported or controls unknown; no substitution.")
@@ -164,8 +165,11 @@ def suggest(evidence, catalog, *, choice=None, effort=None, context=None, task=N
             target = (option["other_effort_evidence"] if effort and
                       coverage.setting(row["model"], row["effort"]) != effort.casefold()
                       else option["evidence"])
-            if item not in target:
-                target.append(dict(item))
+            observation = dict(item)
+            if coverage.bundled(model, row["model"]):
+                observation["bundled"] = True
+            if observation not in target:
+                target.append(observation)
         option["coverage"] = {d: sum(r["domain"] == d and r["score"] is not None
                                     for r in option["evidence"]) for d in evidence}
         option["measured_efforts"] = list(dict.fromkeys(r["effort"] for r in option["evidence"]

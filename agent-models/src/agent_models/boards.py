@@ -124,7 +124,7 @@ def osworld_decode(raw):
         if row.get("stepBudget") is not None:
             s.count(row["stepBudget"])
         controls = s.optional_text(row.get("reasoning"))
-        effort = controls if controls in ("low", "medium", "high", "xhigh", "max") else None
+        effort = controls if controls and re.fullmatch(r"[a-zA-Z][\w-]{0,63}", controls) else None
         for metric in ("binaryAccuracy", "partialScore"):
             rows.append(s.Measurement(
                 model, label, effort, label if kind == "agent" else None,

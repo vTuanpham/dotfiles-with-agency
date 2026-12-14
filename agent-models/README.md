@@ -16,6 +16,8 @@ Arena, Artificial Analysis, LiveBench and Vals measure different outcomes.
 ```sh
 uv tool install --with-editable ./agent-accounts --editable ./agent-models
 model-guide suggest --task "Find why concurrent writers lose records; add a regression test"
+model-guide suggest --task "Design a mobile checkout" --domain design --compare
+model-guide suggest --task "Review a proof" --json | jq '.recommendations'
 model-guide suggest --task "Refine the mobile layout and verify it in the browser" --context /tmp/decision.json
 model-guide suggest --help          # optional context schema and selection examples
 model-guide read models
@@ -39,6 +41,44 @@ shared `model-selection` skill owns the decision workflow. `--query` narrows the
 candidate pool by name, `models` inspects native inventory, and `benchmarks`
 inspects individual measurements. These lookups support the task comparison.
 
+## Reading a recommendation
+
+The first lines show the inferred focus and the benchmark used. Correct weak
+matches with `--domain`. For a mixed task, repeat the flag in priority order.
+Within the first area with evidence, the selector favors fresh measurements,
+multiple models, known effort controls, matching harnesses, repeated runs and
+broader coverage. It keeps source, release, metric, harness version, configuration,
+hardware and units together. A second provider for one model adds an access
+route without adding a vote. Caller-confirmed routes and the current session
+break ties.
+
+| Pick | How to read it |
+| --- | --- |
+| Best fit | Strongest measured score in that comparison, respecting metric direction |
+| Efficient | Lowest published cost at or above the group's median quality |
+| Fastest | Shortest measured task time at or above that same quality threshold |
+
+The median is a heuristic to keep weak outliers from winning on speed or cost.
+The latter two roles require at least two measurements in their respective
+units. Cost floors and response latency cannot establish them. Identical picks
+share one line. If the source only measures quality, the other roles stay empty.
+Use the run dates and sample counts to judge uncertainty. A stale run stays
+separate from recent replicates even after a successful refresh.
+
+`Left` reports the selected or active profile when known. A star marks a
+window that explicitly names this model. Check session binding and shared
+pools before relying on it. Fresh, exhausted model or shared limits set a
+route aside. OpenCode recommendations require a reviewed free variant,
+observed Go allowance or explicit caller access to the billing route.
+Inspect `--json` for the full options and the `recommendations` object with
+`focus`, `picks`, `missing` roles and `held` counts. Each pick carries its
+native ID, effort, access status, allowance and measured reasons. For a
+`bundled` setting, use the entire native ID without a separate effort flag.
+Otherwise verify null efforts in the target session. Benchmark labels alone
+cannot create selectable levels.
+
+## Evidence and refresh
+
 The daily `agent-models-reference.timer` checks drift and conditionally polls due
 sources (36h, with backoff); changed observations update the cache and generate a
 numeric guide proposal when none is waiting.
@@ -52,7 +92,7 @@ by `policy` or routine polling. It stores complete source text, digest and check
 dates; a failed check retains last-good text and reports the error. `suggest`
 retrieves relevant sections, tables and their qualifications from that cache;
 selection never waits for a policy fetch. Missing/stale sources link to `policy`.
-Text shows one policy status/drill-down per harness. Retrieved sections and their
+`--compare` shows one policy status per harness. Retrieved sections and their
 conditions stay complete in JSON; ordinary comparisons omit unrelated policy prose.
 The selecting agent interprets current conditions, exceptions and quota
 opportunity cost; no plan-to-window/model/multiplier table is encoded in selection.
@@ -102,7 +142,7 @@ is caller attribution, not an identity check. Notes inform judgment; they do not
 prove entitlement, restrict routes, or replace explicit task context.
 
 Every admitted route and supported measured effort remains in `--json`, including
-unmeasured models and missing speed. The default comparison shows up to 12 models:
+unmeasured models and missing speed. `--compare` shows up to 12 models including
 the current session, distinct access/billing pools and source-scoped examples of
 quality, cost, time and intermediate tradeoffs. Equivalent underlying models share
 a comparison while their execution/billing routes stay distinct. Each example
@@ -116,8 +156,7 @@ a measured middle native effort when available as well as speed extremes. These 
 source measurements, not predictions of this job's cost or duration.
 Inspect `--choice ROUTE` for other settings and run scope;
 use flexible `--query` discovery or `--limit N --offset K` to page the comparison
-(JSON pages native inventory order). There is no winner shortlist, tier/newness bonus, combined
-score or cheapest-first policy. Native aliases share a resolved model, while
+(JSON pages native inventory order). Native aliases share a resolved model, while
 OpenCode provider/free variants remain separate execution routes.
 
 `--choice EXACT_NATIVE_ROUTE --effort LEVEL` preserves explicit choices and reports

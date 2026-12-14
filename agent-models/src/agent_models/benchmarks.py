@@ -23,7 +23,7 @@ from urllib.request import Request
 from agent_accounts import providers
 from agent_accounts.models import loads
 
-from . import coverage, harness, specialists
+from . import coverage, harness, reference, specialists
 from .shortlist import frontier, table_views
 from .state import HOME
 from .transport import urlopen
@@ -517,7 +517,7 @@ def snapshot():
 
 
 def search(domain, query="", limit=5, catalog=None, *, data=None, include_speed=False, complete=False,
-           native_catalog=None):
+           native_catalog=None, as_of=None):
     """Bounded offline evidence, grouped by source; never blend unlike metrics."""
     data = snapshot() if data is None else data
     native = (dict(native_catalog) if native_catalog is not None else
@@ -603,6 +603,9 @@ def search(domain, query="", limit=5, catalog=None, *, data=None, include_speed=
 
             raw_matches = [r for r in source["measurements"] if relevant(r)
                            and selected(r["model"], r["effort"])]
+            today = as_of or datetime.now(UTC).date()
+            raw_matches = [{**row, "stale": not 0 <= (today - date.fromisoformat(row["date"])).days
+                            <= reference.MAX_AGE_DAYS} if row.get("date") else row for row in raw_matches]
             matches = specialists.cohorts(raw_matches) if name == "Bug Hunt" else raw_matches
             info["unverified_measurements"] = sum(r["score"] is None for r in matches)
             info["run_dates"] = [r["date"] for r in raw_matches]

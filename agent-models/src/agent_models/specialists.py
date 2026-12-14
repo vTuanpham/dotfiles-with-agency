@@ -159,8 +159,9 @@ def bug_runs(raw: str, summary: object = None) -> tuple[str, list[Measurement], 
         if kind == "free" and cost not in (None, 0):
             raise ValueError("contradictory free Bug Hunt cost")
         effort = text(row["effort"])
-        if effort not in ("low", "medium", "high", "xhigh", "max", "default", "enabled"):
-            raise ValueError("unknown Bug Hunt effort")
+        # Published settings evolve independently of each harness's selectable controls.
+        if not re.fullmatch(r"[a-z][a-z0-9_-]{0,63}", effort):
+            raise ValueError("invalid Bug Hunt effort")
         run_date = date.fromisoformat(text(row["date"])).isoformat()
         harness = text(row["harness"])
         label, model = text(row["model"]), text(row["model_id"])
@@ -176,9 +177,9 @@ def bug_runs(raw: str, summary: object = None) -> tuple[str, list[Measurement], 
                   and annotation["model"] == label else None)
         wall_note = (optional_text(annotation.get("wall_note"))
                      if annotation is not None and status is not None else None)
+        config = re.sub(r" - mean of \d+$", "", row["board_row"]).replace(f" ({effort} effort)", "")
         if status in ("default", "inert_default", "clamped"):
             effort = "default"
-        config = re.sub(r" \((?:low|medium|high|xhigh|max) effort\)| - mean of \d+", "", row["board_row"])
         if config.startswith(label):
             config = config[len(label):].strip()
         result.append(Measurement(
@@ -204,7 +205,7 @@ def cohorts(rows: list[dict]) -> list[dict]:
     groups = defaultdict(list)
     for row in rows:
         key = tuple(row.get(k) for k in ("model", "harness", "harness_version", "effort", "metric",
-                                        "unit", "hardware", "configuration", "cost_kind"))
+                                        "unit", "hardware", "configuration", "cost_kind", "stale"))
         # Unknown harness/version is not proof two runs used the same scaffold build.
         identifier = row.get("source_id") or row.get("run_id")
         if identifier and (not row.get("harness") or not row.get("harness_version")):

@@ -50,6 +50,9 @@ def cohort(row):
             "hardware",
             "tasks",
             "cost_kind",
+            "cost_basis",
+            "time_basis",
+            "direction",
         )
     )
 

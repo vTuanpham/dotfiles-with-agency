@@ -31,6 +31,15 @@ def test_bug_csv_keeps_every_real_effort_and_versioned_replicate():
     assert len(mixed) == 2
 
 
+def test_bug_csv_keeps_new_settings_but_rejects_malformed_effort():
+    raw = (FIXTURES / "bughunt-runs.csv").read_text().replace("high effort", "novel effort")
+    raw = raw.replace(",high,", ",novel,")
+    _, rows, _ = specialists.bug_runs(raw)
+    assert any(r.effort == "novel" and r.configuration is None for r in rows)
+    with pytest.raises(ValueError, match="invalid Bug Hunt effort"):
+        specialists.bug_runs(raw.replace(",novel,", ",bad label,"))
+
+
 def test_bug_csv_rejects_unknown_row_status():
     raw = (FIXTURES / "bughunt-runs.csv").read_text().replace(",harness_comparison,", ",unrecognized,", 1)
     with pytest.raises(ValueError, match="unknown Bug Hunt row status"):

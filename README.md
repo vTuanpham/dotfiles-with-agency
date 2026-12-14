@@ -146,10 +146,10 @@ model-guide suggest --task "fix a flaky failing test"
 model-guide benchmarks --domain performance --query sol --brief
 ```
 
-`suggest` gathers relevant model and effort observations across harnesses. Its optional context
-contains facts the caller already knows about the job, permitted routes, accounts and current
-session. The agent weighs those facts against the observations; a benchmark leader can be a poor
-fit for the available allowance or workflow. `suggest --help` describes the context format.
+`suggest` recommends a harness, model and effort for the job. **Best fit**,
+**Efficient** and **Fastest** show the tradeoff within one benchmark alongside
+remaining allowance. Use `--compare` for the broader comparison and
+`--context` for access restrictions. `suggest --help` describes the format.
 [Native controls, domain evidence and account context](agent-models/README.md).
 An explicit model choice stays intact, including its provider, variant and effort.
 

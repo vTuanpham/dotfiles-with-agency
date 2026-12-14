@@ -10,14 +10,14 @@ TASK_CUES = {
     "debugging": r"\b(?:debug\w*|bug\w*|regression\w*|flak\w*|crash\w*|race condition\w*|"
                  r"deadlock\w*|incorrect|fail\w*|fix(?:es|ed|ing)?|errors?|exceptions?|"
                  r"broken|fault\w*|vanish\w*|disappear\w*)\b",
-    "coding": r"\b(?:code|coding|program\w*|implement\w*|refactor\w*|tests?|pytest|"
-              r"repository|codebase|software|function\w*|script\w*|patch\w*)\b",
     "backend": r"\b(?:backend|back.end|database\w*|sql|endpoint\w*|server.side|service architecture)\b",
     "design": r"\b(?:design\w*|ui|ux|interface\w*|layout\w*|responsive|css|typography|visual\w*)\b",
     "browser": r"\b(?:browser\w*|web ?app\w*|website\w*|web ?page\w*|web interface\w*|"
                r"computer use|desktop interaction|click\w*|screenshots?)\b",
     "vision": r"\b(?:image\w*|photos?|pictures?|screenshots?|vision|video\w*)\b",
     "research": r"\b(?:research\w*|literature|citations?|sources?|fact.check\w*)\b",
+    "coding": r"\b(?:code|coding|program\w*|implement\w*|refactor\w*|tests?|pytest|"
+              r"repository|codebase|software|function\w*|script\w*|patch\w*)\b",
     "writing": r"\b(?:write|writes|writing|written|rewrite|rewrites|rewriting|draft(?:ed|ing)?|"
                r"prose|copyedit\w*)\b",
     "documents": r"\b(?:document\w*|reports?|papers?|pdf\w*|readme\w*|documentation)\b",
@@ -112,7 +112,7 @@ def search(domains, query="", limit=5, catalog=None, *, now=None, include_effort
     native = coverage.summarize(catalog, data, query) if catalog is not None else None
     for domain in domains:
         found = benchmarks.search(domain, query, limit, catalog, data=data, include_speed=include_effort,
-                                  complete=complete, native_catalog=native)
+                                  complete=complete, native_catalog=native, as_of=now.date())
         found["warnings"] = notes.copy()
         found["review"] = review
         if found["missing_sources"]:
@@ -121,6 +121,8 @@ def search(domains, query="", limit=5, catalog=None, *, now=None, include_effort
             found["warnings"].append(
                 f"Excluded {found['unsupported_effort_count']} measurements at unsupported native efforts.")
         for name, source in found["sources"].items():
+            source["stale"] = bool(source.get("refresh_error")) or not (
+                0 <= age(source.get("retrieved") or data["retrieved"], now) <= reference.MAX_AGE_DAYS)
             if source.get("refresh_error"):
                 found["warnings"].append(
                     f"{name}: refresh failed ({source['refresh_attempted']}); "
@@ -134,6 +136,8 @@ def search(domains, query="", limit=5, catalog=None, *, now=None, include_effort
                 stamp = datetime.strptime(stamp, "%Y%m%d").date().isoformat()
             if re.fullmatch(r"\d{4}-\d{2}-\d{2}", stamp):
                 source["age_days"] = (now.date() - datetime.fromisoformat(stamp).date()).days
+                if not 0 <= source["age_days"] <= reference.MAX_AGE_DAYS:
+                    source["stale"] = True
                 if source["age_days"] > reference.MAX_AGE_DAYS:
                     found["warnings"].append(f"{name}: source publication is stale ({stamp}).")
             dates = source.pop("run_dates", None)

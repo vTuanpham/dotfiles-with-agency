@@ -26,6 +26,9 @@ def test_swe_export_preserves_scaffold_version_and_subset():
 
 
 def test_osworld_full_export_keeps_steps_subset_tool_mode_and_agent():
+    data = copy.deepcopy(DATA["osworld"])
+    data["results"][0]["reasoning"] = "future-mode"
+    assert boards.osworld_decode(data)[0].effort == "future-mode"
     rows = boards.osworld_decode(DATA["osworld"])
     assert len(rows) == 10 and {r.effort for r in rows} >= {"low", "medium", "max"}
     agent = next(r for r in rows if r.label.startswith("Darwinx"))
@@ -85,6 +88,14 @@ def test_aa_native_effort_comes_from_name_not_unsuffixed_slug():
     assert rows[1]["configuration"] == "Default Fallback"
     assert coverage.matches({"model": "claude-opus-5-5"}, rows[1]["model"])
     assert rows[0]["score"] == 58.4 and all(r["cost"] is None for r in rows)
+    future = aa_record("Example (Future-2)", "example")
+    cached = {"raw": {"status": 200, "data": [future]}, "measurements": [
+        {**artificial.decode({"status": 200, "data": [future]})[0], "effort": None}]}
+    recovered = artificial.with_observations(cached)["measurements"][0]
+    assert recovered["effort"] == "future-2"
+    assert coverage.supported({"efforts": ["future-2"]}, recovered["model"]) is True
+    assert coverage.supported({"efforts": ["other"]}, recovered["model"]) is False
+    assert coverage.supported({"model": "example", "efforts": None}, recovered["model"]) is False
     data["data"].append(copy.deepcopy(data["data"][0]))
     with pytest.raises(ValueError, match="duplicate"):
         artificial.decode(data)

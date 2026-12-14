@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 
 import pytest
 
-from agent_models import benchmarks, cli, coverage, decision_context, queries, selection
+from agent_models import benchmarks, cli, coverage, decision_context, queries, recommend, selection
 
 NOW = datetime(2026, 11, 1, tzinfo=UTC)
 
@@ -38,6 +38,79 @@ def setup(monkeypatch, no_policy_refresh):
 
 def found(catalog, domains=("debugging",), query=""):
     return queries.search(domains, query, catalog=catalog, now=NOW, include_effort=True, complete=True)
+
+
+def picks(catalog, context=None):
+    result = selection.suggest(found(catalog), catalog, context=context)
+    result.update(task_routing={}, backends={catalog["backend"]: {}})
+    return recommend.recommend(result)
+
+
+def test_recommendations_compare_like_runs_and_keep_quality_floor(setup):
+    data, catalog = setup
+    rows = data["sources"]["Bug Hunt"]["measurements"]
+    rows.extend(measured(m["id"], score=104, seconds=1, cost=0, date="2026-01-01")
+                for m in catalog["models"])
+    rows.append(measured("gpt-6-luna", score=103, harness_version="other"))
+    result = picks(catalog, {"session": {"backend": "codex", "model": "gpt-6-astra"}})
+    best, efficient = result["picks"]
+    assert (best["id"], best["effort"]) == ("gpt-6-astra", "max")
+    assert best["reasons"][0]["settings"] == 12
+    assert efficient["effort"] == "high"
+    assert [r["role"] for r in efficient["reasons"]] == ["Efficient", "Fastest"]
+    assert not any("stale" in row for row in rows)
+
+
+def test_lower_is_better_and_unmeasured_alternatives_are_withheld(setup):
+    data, catalog = setup
+    for row in data["sources"]["Bug Hunt"]["measurements"]:
+        row.update(direction="lower", cost_kind="floor", seconds=0)
+    result = picks(catalog)
+    assert result["picks"][0]["effort"] == "low"
+    assert result["missing"] == ["Efficient", "Fastest"]
+    assert not selection.meets({"seconds": 0}, None, 1)
+
+
+def test_only_permitted_native_efforts_can_be_recommended(setup):
+    data, catalog = setup
+    model = catalog["models"][0]
+    model["efforts"].append("novel")
+    data["sources"]["Bug Hunt"]["measurements"].append(measured(model["id"], "novel"))
+    context = {"allowed_routes": {"codex": [model["id"]]},
+               "allowed_efforts": {"codex": {model["id"]: ["novel"]}}}
+    result = picks(catalog, context)
+    assert result["picks"][0]["effort"] == "novel"
+    assert result["missing"] == ["Efficient", "Fastest"]
+    model["efforts"] = None
+    assert not picks(catalog, context)["picks"]
+
+
+def test_bundled_native_id_must_include_the_entire_setting(setup):
+    data, catalog = setup
+    catalog.update(backend="agy", models=[{"id": name, "model": name, "efforts": None}
+                                         for name in ("example", "example-new-level")])
+    data["sources"]["Bug Hunt"]["measurements"] = [measured("Example (New-Level)", "new-level")]
+    pick, = picks(catalog)["picks"]
+    assert pick["id"] == "example-new-level" and pick["effort"] is None
+    assert pick["reasons"][0]["evidence"]["bundled"] is True
+
+
+def test_profile_scope_and_subscription_access_do_not_leak_between_routes():
+    option = {"backend": "opencode", "id": "opencode-go/example",
+              "billing_route": "subscription allowance", "admission": "conditional"}
+    assert recommend.caution(option, [])
+    window = {"scope_kind": "workspace Go allowance", "remaining_percent": 50}
+    account = {"account": "01", "freshness": "fresh", "windows": [window]}
+    accounts = recommend.allowance(option, {"account_observation": {"quotas": [account]}})
+    assert not recommend.caution(option, accounts)
+    accounts[0]["freshness"] = "stale"
+    assert recommend.caution(option, accounts)
+    option.update(backend="codex", allowance_links=[{"account_index": 0, "window_indices": [1]}])
+    account.update(active=True, windows=[{"model_ids": ["other"]}, {"remaining_percent": 0}])
+    accounts = recommend.allowance(option, {"account_observation": {"quotas": [account]}})
+    assert len(accounts[0]["windows"]) == 1 and recommend.caution(option, accounts) == "0% remaining"
+    accounts[0]["freshness"] = "stale"
+    assert not recommend.caution(option, accounts)
 
 
 def test_all_models_interior_efforts_and_unknowns_survive_without_winner_roles(setup):
@@ -387,6 +460,7 @@ def test_inferred_focus_never_hides_other_task_evidence(setup, monkeypatch, caps
     assert cli.main() == 0
     result = json.loads(capsys.readouterr().out)
     assert result["task_routing"]["focus_domains"] == ["design"]
+    assert not result["recommendations"]["picks"]
     assert "debugging" in result["domains"]
     assert any(row["domain"] == "debugging" for row in result["options"][0]["evidence"])
 

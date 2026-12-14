@@ -17,6 +17,7 @@ from . import (
     policy,
     preferences,
     queries,
+    recommend,
     reference,
     refresh,
     selection,
@@ -26,6 +27,7 @@ from . import (
 
 
 def suggestions(args, context, routing):
+    compact = not (args.compare or args.json or args.limit or args.choice) and bool(args.task or args.domain)
     domains = routing["domains"]
     permitted = context.get("allowed_backends", decision_context.BACKENDS)
     backends = [args.backend] if args.backend else list(permitted)
@@ -46,7 +48,7 @@ def suggestions(args, context, routing):
             catalog = decision_context.restrict(catalog, context, args.choice)
             stage = "evidence"
             evidence = queries.search(domains, "" if args.choice else args.query, 1000, catalog,
-                                      include_effort=True, complete=True, data=captured)
+                                      include_effort=not compact, complete=True, data=captured)
             result = selection.suggest(evidence, catalog, choice=args.choice, effort=args.effort,
                 context=context, task=args.task, max_usd=args.max_usd, max_seconds=args.max_seconds)
             if "focus_domains" in routing:
@@ -101,7 +103,8 @@ def suggestions(args, context, routing):
         result["problems"].append(args.backend + ": excluded by caller allowed_backends.")
     result["facets"] = selection.facets(result["options"])
     result["total_options"] = len(result["options"])
-    result["comparison"] = comparison.portfolio(result)
+    if args.json and args.limit is None:
+        result["comparison"] = comparison.portfolio(result)
     try:
         result["preferences"] = preferences.applicable(args.backend, args.task)
     except (OSError, ValueError, TypeError) as error:
@@ -116,6 +119,8 @@ def suggestions(args, context, routing):
         result["problems"].append("No admitted routes; check caller restrictions and discovery failures.")
         if args.query and not args.choice:
             result["problems"].append("--query searches model names; use --task for the job description.")
+    if not args.choice and (args.task or args.domain) and args.limit is None and not args.compare:
+        result["recommendations"] = recommend.recommend(result)
     return result
 
 
@@ -141,9 +146,10 @@ def main():
     read = commands.add_parser("read", help="read only the reference needed for this task")
     read.add_argument("topic", choices=("models", "subscriptions", "sources", "maintenance"))
     compare = commands.add_parser("benchmarks", help="search benchmark evidence with local account context")
-    suggest = commands.add_parser("suggest", help="compare models for a task using native access/evidence",
+    suggest = commands.add_parser("suggest", help="recommend a model, harness and effort for a task",
         description='Choose for a job: model-guide suggest --task "ACTUAL JOB AND CONSTRAINTS"\n'
-                    'Evidence areas are inferred; --domain and --backend are optional restrictions.\n'
+                    'Best fit, Efficient and Fastest use comparable measurements within each source.\n'
+                    'Use --domain to set evidence priority and --backend to restrict native inventory.\n'
                     'Use --query for model lookup or a focused follow-up; it filters the candidate pool.\n'
                     'Carry known session/access/allowance facts with --context; the agent chooses.',
         epilog=decision_context.HELP, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -160,7 +166,8 @@ def main():
     compare.add_argument("--limit", type=int, choices=range(1, 21), default=5, metavar="1..20")
     compare.add_argument("--brief", action="store_true", help="compact evidence and native controls")
     compare.add_argument("--coverage", action="store_true", help="audit full source/config/harness coverage")
-    suggest.add_argument("--json", action="store_true")
+    suggest.add_argument("--json", action="store_true", help="include full evidence and task recommendations")
+    suggest.add_argument("--compare", action="store_true", help="expand the comparison across access pools")
     suggest.add_argument("--choice", help="explicit user/project model choice; never substituted")
     suggest.add_argument("--effort", help="explicit effort for --choice")
     suggest.add_argument("--context", metavar="PATH|-", help="ephemeral caller JSON; schema below")
@@ -217,7 +224,8 @@ def main():
             if args.command == "suggest" and args.task and not args.domain:
                 focus = [] if routing["method"] == "overall reference" else routing["domains"]
                 routing["focus_domains"] = focus
-                routing["domains"] = list(dict.fromkeys([*focus, *benchmarks.DOMAINS]))
+                if args.json or args.compare or args.choice or args.limit:
+                    routing["domains"] = list(dict.fromkeys([*focus, *benchmarks.DOMAINS]))
                 if focus:
                     routing["note"] = ("Inferred focus is only a hint; evidence from other areas is also "
                                        "available in --json and --choice.")
@@ -243,6 +251,8 @@ def main():
                         result.pop("comparison", None)
                         result["continuation"] = end if end < result["total_options"] else None
                     print(json.dumps(result, indent=2))
+                elif "recommendations" in result:
+                    print(recommend.render(result))
                 else:
                     print(selection.brief(result, limit=args.limit, offset=args.offset) if args.choice else
                           comparison.render(result, limit=args.limit, offset=args.offset))
