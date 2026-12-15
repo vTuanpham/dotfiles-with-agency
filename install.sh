@@ -221,9 +221,14 @@ step_agy_launcher() {
     return
   fi
   if [[ -f $entry && ! -L $entry && -O $entry && -x $entry ]] &&
-    [[ $(head -c 4 "$entry") == $'\x7fELF' ]] &&
-    [[ ! -L $native && ( ! -e $native || $entry -ef $native ) ]]; then
-    migrating=true
+    [[ $(head -c 4 "$entry") == $'\x7fELF' ]]; then
+    if [[ ! -L $native && ( ! -e $native || $entry -ef $native ) ]]; then
+      migrating=true
+    else
+      say "  cannot migrate AGY: ~/.local/libexec/antigravity/agy already exists and differs from ~/.local/bin/agy"
+      CONFLICTS=1
+      return
+    fi
   elif [[ ! -f $entry || -L $entry || ! -x $native ]] ||
     [[ $(head -n 2 "$entry" | tail -n 1) != '# dotfiles-agy-launcher' ]]; then
     say "  cannot migrate AGY: expected the native binary at ~/.local/bin/agy"

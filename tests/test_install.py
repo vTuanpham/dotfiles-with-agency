@@ -38,6 +38,27 @@ class InstallTests(unittest.TestCase):
             self.assertEqual(entry.read_bytes(), (root / "gemini/.local/bin/agy").read_bytes())
             self.assertFalse(entry.is_symlink())
 
+    def test_agy_launcher_rejects_conflicting_executables_and_preserves_both(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            entry = home / ".local/bin/agy"
+            native = home / ".local/libexec/antigravity/agy"
+            entry.parent.mkdir(parents=True)
+            native.parent.mkdir(parents=True)
+            entry_bytes = b"\x7fELFnew-reinstall"
+            native_bytes = b"\x7fELFprevious-native"
+            entry.write_bytes(entry_bytes)
+            native.write_bytes(native_bytes)
+            entry.chmod(0o755)
+            native.chmod(0o755)
+
+            result = install(home, "--apply", "agy-launcher")
+
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("~/.local/libexec/antigravity/agy already exists and differs from ~/.local/bin/agy", result.stdout)
+            self.assertEqual(entry.read_bytes(), entry_bytes)
+            self.assertEqual(native.read_bytes(), native_bytes)
+
     def test_a_dry_run_changes_nothing(self):
         with tempfile.TemporaryDirectory() as tmp:
             result = install(tmp, "links", "snapshots")
