@@ -7,6 +7,34 @@ import pytest
 from agent_bridge import agy_acp, core
 
 
+def test_confirmed_config_supersedes_buffered_config_updates():
+    high = {"configOptions": [{"id": "thought_level", "currentValue": "high"}]}
+    low = {"configOptions": [{"id": "thought_level", "currentValue": "low"}]}
+    commands = {"method": "session/update", "params": {"sessionId": "session", "update": {
+        "sessionUpdate": "available_commands_update", "availableCommands": [{"name": "compact"}]}}}
+
+    def config_update(session, config):
+        return {"method": "session/update", "params": {"sessionId": session, "update": {
+            "sessionUpdate": "config_option_update", **config}}}
+
+    other_session = config_update("other", high)
+
+    class FakeRpc:
+        events = deque([config_update("session", high), commands, other_session])
+
+        def call(self, method, params):
+            assert method == "session/set_config_option"
+            assert params == {"sessionId": "session", "configId": "thought_level", "value": "low"}
+            self.events.append(config_update("session", low))
+            return low
+
+    rpc = FakeRpc()
+    state = {"effort": "low"}
+    agy_acp.configure(rpc, "session", high, state)
+    assert state["effectiveEffort"] == "low"
+    assert list(rpc.events) == [commands, other_session]
+
+
 @pytest.mark.parametrize("advertised,checkpoint", [(True, True), (True, False), (False, False)])
 def test_compact_requires_advertised_command_and_new_native_checkpoint(
     tmp_path, monkeypatch, advertised, checkpoint

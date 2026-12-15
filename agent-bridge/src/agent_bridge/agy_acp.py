@@ -84,6 +84,13 @@ def configure(rpc, session, result, state):
         if state.get(key) and config_value(result, option) != state[key]:
             raise RuntimeError(f"AGY changed requested {key} while configuring the session")
     record_settings(state, result)
+    if isinstance(result.get("configOptions"), list):
+        # The reply supersedes config snapshots buffered before it arrived.
+        rpc.events = deque(event for event in rpc.events if not (
+            event.get("method") == "session/update"
+            and (params := event.get("params") or {}).get("sessionId") == session
+            and (params.get("update") or {}).get("sessionUpdate") == "config_option_update"
+        ))
 
 
 def record_settings(state, result):
