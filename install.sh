@@ -26,7 +26,8 @@ same() { [[ $(tr -d '\r' <"$1") == "$(tr -d '\r' <"$2")" ]]; }
 # --- apt ---------------------------------------------------------------------------------------------------
 step_apt() {
   # package[:command]: a tool counts as present if its command resolves, even when it came from pip or a script
-  local want=(stow zsh tmux ranger ffmpeg imagemagick:convert poppler-utils:pdftoppm x11-utils:xwininfo libxtst6 bubblewrap:bwrap jq curl git gh shfmt)
+  local want=(stow zsh tmux ranger ffmpeg imagemagick:convert poppler-utils:pdftoppm x11-utils:xwininfo libxtst6 bubblewrap:bwrap jq curl git gh shfmt
+    file libglib2.0-bin:gio ripgrep:rg wl-clipboard:wl-paste)
   local missing=() entry pkg cmd
   for entry in "${want[@]}"; do
     pkg=${entry%%:*}
@@ -55,6 +56,7 @@ step_tools() {
 step_uvtools() {
   if ! have uv; then say "  uv is missing: run the tools step first"; return 0; fi
   if have cswap; then say "  claude-swap installed"; else act uv tool install claude-swap==0.29.0; fi
+  if have py-spy; then say "  py-spy installed"; else act uv tool install py-spy==0.4.1; fi
   local tool
   local dependencies=()
   for tool in agent-accounts agent-models agent-resources codex-wake agent-bridge agent-baton agent-inbox portlink agent-lab; do
@@ -151,6 +153,7 @@ LINKS=(
   "shell/.cuda_paths .cuda_paths"
   "shell/.config/shell/aliases.sh .config/shell/aliases.sh"
   "shell/.config/shell/env.sh .config/shell/env.sh"
+  "shell/.local/bin/open .local/bin/open"
   "shell/.local/libexec/agent-process-guard.py .local/libexec/agent-process-guard.py"
   "opencode/.config/opencode/plugins/agent-process-guard.js .config/opencode/plugins/agent-process-guard.js"
   "opencode/bridge-tabs .config/opencode/bridge-tabs"

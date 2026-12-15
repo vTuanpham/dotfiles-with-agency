@@ -30,6 +30,10 @@ Still manual:
 
 Credentials and machine-local state stay outside Git.
 
+The standard install covers `rg`, `wl-copy`, `wl-paste` and `py-spy`. For notebook or
+GPU workloads, restore the optional CLI tools with `uv tool install google-colab-cli==0.8.1`
+and `uv tool install gflow-cli==0.86.0`.
+
 ## Configuration flow
 
 ![Configuration paths: live links share the working-tree file, snapshots copy only into missing destinations, and hook entries merge on request. Credentials and machine-local state stay outside Git.](images/file-flow.gif)

@@ -1,6 +1,5 @@
 """Ghost inline previews and Windows-default media opening in WSL."""
 
-import base64
 import os
 import secrets
 import shlex
@@ -9,35 +8,7 @@ import subprocess
 import sys
 
 
-def open_windows(files):
-    for path in files:
-        if not os.path.isfile(path):
-            raise ValueError("Not a file: " + path)
-        windows_path = subprocess.check_output(
-            ["wslpath", "-w", os.path.abspath(path)], text=True
-        ).strip()
-        # Literal quoting keeps filenames out of PowerShell's expression parser.
-        script = (
-            "Start-Process -ErrorAction Stop -FilePath '"
-            + windows_path.replace("'", "''")
-            + "'"
-        )
-        encoded = base64.b64encode(script.encode("utf-16-le")).decode("ascii")
-        subprocess.run(
-            [
-                "powershell.exe",
-                "-NoProfile",
-                "-NonInteractive",
-                "-EncodedCommand",
-                encoded,
-            ],
-            check=True,
-        )
-
-
-if __name__ == "__main__":
-    open_windows(sys.argv[1:])
-else:
+if __name__ != "__main__":
     import ranger.api
     from ranger.ext.img_display import (
         ImageDisplayer,
@@ -111,10 +82,9 @@ else:
             # shortcut: the installed Kitty backend rejects Ghost; remove when it supports this WSL build.
             fm.settings.preview_images_method = "ghostwsl"
             fm.settings.preview_images = True
-        if shutil.which("powershell.exe"):
-            command = '{} {} "$@"'.format(
-                shlex.quote(sys.executable), shlex.quote(__file__)
-            )
+        opener = os.path.expanduser("~/.local/bin/open")
+        if os.access(opener, os.X_OK) and shutil.which("powershell.exe") and shutil.which("wslpath"):
+            command = f'{shlex.quote(opener)} -- "$@"'
             fm.rifle.rules.insert(
                 0, (command, (("mime", "^(image|audio|video)/"), ("label", "windows")))
             )

@@ -30,7 +30,7 @@ One folder per package; paths mirror `$HOME`. Each README states its install flo
 
 | Package | Kind | Contents |
 | --- | --- | --- |
-| [shell](../shell/README.md), [starship](../starship/README.md) | Live | Bash/Zsh startup, aliases, prompt and private credential include |
+| [shell](../shell/README.md), [starship](../starship/README.md) | Live | Bash/Zsh startup, aliases, `open`, prompt and private credential include |
 | [git](../git/README.md), [npm](../npm/README.md), [rtk](../rtk/README.md), [desktop](../desktop/README.md) | Snapshot | Git, npm prefix, tool and MIME preferences |
 | [nvim](../nvim/README.md), [ranger](../ranger/README.md) | Snapshot | LazyVim config; inline previews |
 | [ghostty](../ghostty/README.md), [windows](../windows/README.md) | Manual | Terminal integration; Windows Terminal and GhostInTheWSL configs |

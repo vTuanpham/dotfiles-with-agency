@@ -10,6 +10,7 @@ Bash and Zsh startup.
 | `.bash_profile`, `.profile`, `.bashrc`, `.bash_logout` | Bash startup; `.bash_profile` reads `.profile` |
 | `.config/shell/env.sh` | Shared environment and PATH for both shells; sources the private `~/.config/shell/secrets.local.sh` when it exists |
 | `.config/shell/aliases.sh` | Shared interactive shortcuts, Ranger's directory-return function and [AGY Remote Control startup](../gemini/README.md#remote-control) |
+| `.local/bin/open` | Open files and URLs using Linux and Windows application defaults |
 | `.local/libexec/agent-process-guard.py` | Shared shell-process correctness hook |
 | `.cuda_paths` | CUDA paths, sourced by the environment file |
 
@@ -21,6 +22,18 @@ Shared shortcuts preserve arguments: `ga path...` stages explicit paths, and
 `py` runs Python through UV. `pir` is only for requirements-based projects with
 an existing UV environment; projects with a lock use `uv sync` instead. Package
 managers own their caches; no generic cache-deletion shortcut is installed.
+
+## Opening files
+
+`open path/to/file` accepts multiple files, folders and URLs. In WSL, common images,
+audio, video, PDFs, office documents and archives use their Windows default app.
+Folders open in Explorer. Text and source files opened from a terminal use `VISUAL`
+or `EDITOR`, with `vi` as the default. URLs, HTML, and other files use the Linux
+[desktop associations](../desktop/README.md) through `gio open`. Run `gio open FILE`
+to choose the Linux association for a file that normally opens in Windows.
+
+Install with `./install.sh --apply links`. Windows handoff uses `powershell.exe` and
+`wslpath` from WSL. [Ranger](../ranger/README.md) uses the same opener for media.
 
 ## Agent process matching
 
