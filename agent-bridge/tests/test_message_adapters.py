@@ -1,3 +1,4 @@
+import contextlib
 import json
 import os
 import subprocess
@@ -6,7 +7,15 @@ from types import SimpleNamespace
 
 import pytest
 
-from agent_bridge import agy_messages, claude_messages, core, inbox_messages, messages, opencode_messages
+from agent_bridge import (
+    agy_messages,
+    agy_terminal,
+    claude_messages,
+    core,
+    inbox_messages,
+    messages,
+    opencode_messages,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -181,6 +190,7 @@ def agy(monkeypatch):
     monkeypatch.setenv("ANTIGRAVITY_LS_ADDRESS", "127.0.0.1:12345")
     monkeypatch.setenv("ANTIGRAVITY_CSRF_TOKEN", "fixture-native-credential")
     monkeypatch.setattr(agy_messages.shutil, "which", lambda _: "/native/agy")
+    monkeypatch.setattr(agy_messages.socket, "create_connection", lambda *_, **__: contextlib.nullcontext())
     calls = []
 
     def run(args, **kwargs):
@@ -237,6 +247,35 @@ def test_agy_registers_private_connection_and_uses_native_agentapi(agy, monkeypa
     assert "From: codex:sender" in calls[1][0][4]
     assert calls[1][1]["env"]["ANTIGRAVITY_CSRF_TOKEN"] == "fixture-native-credential"
     assert "credential" not in json.dumps(result)
+
+
+def test_agy_idle_resume_uses_open_terminal_instead_of_stale_registration(agy, monkeypatch, tmp_path):
+    session, calls = agy
+    target = "agy:" + session
+    agy_messages.register()
+    log = tmp_path / "terminal.log"
+    log.write_text(
+        "Starting language server process with pid 42\n"
+        "Language server listening on random port at 12346 for HTTP\n"
+    )
+    folder = agy_terminal.directory("agy:terminal-launches")
+    core.atomic_save(folder / "42.json", {
+        "start": "12345", "log": str(log), "cwd": "/project/resumed", "token": "fixture-fresh",
+    })
+    monkeypatch.setattr(agy_terminal, "held_conversations", lambda: iter([(session, 42)]))
+    monkeypatch.setattr(agy_terminal, "process_start", lambda _: "12345")
+    assert agy_messages.sessions() == [{"address": target, "status": "open", "cwd": "/project/resumed"}]
+    assert agy_messages.send(packet(target))["status"] == "accepted"
+    assert [args[2] for args, _ in calls] == ["get-conversation-metadata", "send-message"]
+    assert all(kwargs["env"]["ANTIGRAVITY_CSRF_TOKEN"] == "fixture-fresh" for _, kwargs in calls)
+
+    monkeypatch.setattr(agy_terminal, "process_start", lambda _: "12346")
+
+    def refused(*_, **__):
+        raise ConnectionRefusedError
+
+    monkeypatch.setattr(agy_messages.socket, "create_connection", refused)
+    assert agy_messages.sessions()[0]["status"] == "stale"
 
 
 @pytest.mark.parametrize("supports_cwd", [True, False])

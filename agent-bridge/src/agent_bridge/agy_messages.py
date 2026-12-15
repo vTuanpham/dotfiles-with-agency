@@ -10,7 +10,7 @@ import subprocess
 import uuid
 from urllib.parse import urlsplit
 
-from . import core, inbox_messages, messages
+from . import agy_terminal, core, inbox_messages, messages
 from .message_store import directory, process_start, read
 
 CONNECTION_ENV = ("ANTIGRAVITY_LS_ADDRESS", "ANTIGRAVITY_CSRF_TOKEN")
@@ -168,15 +168,22 @@ def send(packet):
             return receipt
     except inbox_messages.InboxAccessDenied as error:
         inbox_denied = error
-    try:
-        binding = read(directory(target) / "endpoint.json")
-    except FileNotFoundError:
-        if inbox_denied is not None:
-            raise inbox_denied from None
-        raise RuntimeError("Antigravity recipient must run agent-bridge message register first") from None
-    if binding.get("address") != target:
-        raise ValueError("Antigravity connection belongs to a different conversation")
-    environment = binding.get("environment")
+    live = next(agy_terminal.connections(session), None)
+    if live is not None:
+        environment = live[1]["environment"]
+    else:
+        try:
+            binding = read(directory(target) / "endpoint.json")
+        except FileNotFoundError:
+            if inbox_denied is not None:
+                raise inbox_denied from None
+            raise RuntimeError(
+                "Antigravity recipient must open through the Bridge-enabled agy shell command "
+                "or run agent-bridge message register inside the session"
+            ) from None
+        if binding.get("address") != target:
+            raise ValueError("Antigravity connection belongs to a different conversation")
+        environment = binding.get("environment")
     # The native CLI owns gRPC/auth details; a read-only preflight catches stale server bindings.
     call(environment, "get-conversation-metadata", session)
     call(
@@ -196,13 +203,17 @@ def send(packet):
 
 
 def sessions():
-    rows = []
+    live = dict(agy_terminal.connections())
+    rows = [{"address": target, "status": "open", "cwd": messages.session_cwd(binding["cwd"])}
+            for target, binding in live.items()]
     for path in (core.HOME / "messages").glob("*/endpoint.json"):
         binding = read(path)
         target = binding.get("address")
         harness, _ = messages.address(target)
         if harness != "agy" or directory(target) != path.parent:
             raise ValueError("Invalid Antigravity connection binding")
+        if target in live:
+            continue
         validate(binding.get("environment"))
         if "client" in binding:
             client = binding["client"]
@@ -213,6 +224,16 @@ def sessions():
                     continue
             except (OSError, ValueError):
                 continue
-        rows.append({"address": target, "status": "registered; liveness checked when sending",
+        address = binding["environment"][CONNECTION_ENV[0]]
+        endpoint = urlsplit(address if "://" in address else "//" + address)
+        status = "registered; liveness checked when sending"
+        try:
+            with socket.create_connection((endpoint.hostname, endpoint.port), timeout=0.1):
+                pass
+        except ConnectionRefusedError:
+            status = "stale"
+        except OSError:
+            pass
+        rows.append({"address": target, "status": status,
                      "cwd": messages.session_cwd(binding.get("cwd"))})
     return rows

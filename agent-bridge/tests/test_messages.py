@@ -70,7 +70,7 @@ def test_no_native_identity_no_guessing(native, monkeypatch):
 
 
 def test_unregistered_agy_never_falls_back_to_chat(native):
-    with pytest.raises(RuntimeError, match="register first"):
+    with pytest.raises(RuntimeError, match="agent-bridge message register"):
         messages.send("agy:00000000-0000-0000-0000-000000000000", "hello")
     assert not native
 

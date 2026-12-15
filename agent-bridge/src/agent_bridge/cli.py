@@ -387,6 +387,8 @@ def main():
     register = actions.add_parser("register", help="register this agy session's private API connection")
     register.add_argument("--from-hook", nargs=3, help=argparse.SUPPRESS)
     actions.add_parser("agy-hook", help="handle Antigravity root run_command registration")
+    agy_launch = actions.add_parser("agy-launch", help="launch and register a local Antigravity terminal")
+    agy_launch.add_argument("agy_args", nargs=argparse.REMAINDER)
     send = actions.add_parser("send", help="send once through the recipient's native agent-message API")
     send.add_argument("target", help="HARNESS:SESSION_ID; exact native ID, never a title")
     body = send.add_mutually_exclusive_group(required=True)
@@ -650,6 +652,14 @@ def main():
                 return
             if a.message_action == "list":
                 data = messages.sessions()
+            elif a.message_action == "agy-launch":
+                from .agy_terminal import launch
+
+                args = a.agy_args
+                args = args[1:] if args[:1] == ["--"] else args
+                if not args:
+                    raise ValueError("AGY launcher requires the native executable path")
+                return launch(args[0], args[1:])
             elif a.message_action == "agy-hook":
                 from .agy_messages import registration_hook
 
