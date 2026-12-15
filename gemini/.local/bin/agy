@@ -1,0 +1,20 @@
+#!/bin/sh
+# dotfiles-agy-launcher
+native="$HOME/.local/libexec/antigravity/agy"
+if [ -r /proc/self/stat ] && [ -t 0 ] && [ -t 1 ] &&
+    [ -z "${AGENT_BRIDGE_WORKER:-}" ] && command -v agent-bridge >/dev/null 2>&1; then
+    case ${1-} in
+        ''|-*)
+            for arg do
+                case "$arg" in
+                    --) break ;;
+                    -p|-p=*|--print|--print=*|--prompt|--prompt=*|-h|--help|--version|--remote-agent|--remote-agent=*)
+                        exec "$native" "$@"
+                        ;;
+                esac
+            done
+            exec agent-bridge message agy-launch -- "$native" "$@"
+            ;;
+    esac
+fi
+exec "$native" "$@"

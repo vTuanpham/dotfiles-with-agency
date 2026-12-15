@@ -15,8 +15,8 @@ Antigravity CLI (`agy`) configuration:
   checks `run_command` automatically; `/hooks` shows active hooks. Existing named
   hooks and local disabled overrides are preserved.
   The [Bridge hook](../agent-bridge/src/agent_bridge/guide/messages.md#setup-and-import-api)
-  registers the current root for messages on its first approved `run_command`
-  after launch or resume. It leaves native permission settings unchanged.
+  registers roots on their first approved `run_command` when started outside the
+  interactive shell launcher.
 
 The CLI's own `~/.gemini/antigravity-cli/settings.json` (permission grants, trusted workspaces) is not
 tracked because it lists local project paths. See [Agent Bridge's root-access setup](../agent-bridge/README.md#restore-and-root-access)
@@ -29,6 +29,13 @@ including when resuming a conversation. The link appears in the terminal and
 opens the same conversation on a browser signed in to your Google account.
 For a session already open, run `/remote-control`. Use `/remote-control off`
 to disconnect that session. [Antigravity Remote Control](https://antigravity.google/docs/remote-control?tab=cli#interactive-mode)
+
+On Linux, `./install.sh --apply agy-launcher` installs the Bridge-aware `agy`
+command at the existing CLI path. It also works from shells that were already
+open. The installer preserves the native executable at
+`~/.local/libexec/antigravity/agy`, where `agy update` runs it.
+For a native reinstall, pass `--dir "$HOME/.local/libexec/antigravity"` to
+Google’s installer to keep the launcher in place.
 
 ## Cache and thread reuse
 

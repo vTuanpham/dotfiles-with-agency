@@ -8,6 +8,7 @@
 #   ./install.sh                  report everything
 #   ./install.sh --apply          do everything
 #   ./install.sh --apply links    do only the named steps
+#   ./install.sh --apply agy-launcher  install Bridge's AGY entry point on Linux
 #
 # Steps, in order: apt tools uvtools npm desktop-tools links systemd snapshots hooks githooks cron check
 set -euo pipefail
@@ -211,6 +212,39 @@ step_links() {
   done
 }
 
+step_agy_launcher() {
+  local entry="$HOME/.local/bin/agy" native="$HOME/.local/libexec/antigravity/agy"
+  local shim="$REPO/gemini/.local/bin/agy" temp migrating=false
+  if [[ ! -r /proc/self/stat ]]; then say "  AGY launcher requires Linux"; return; fi
+  if [[ -x $native && -f $entry && ! -L $entry ]] && cmp -s "$entry" "$shim"; then
+    say "  AGY launcher already installed"
+    return
+  fi
+  if [[ -f $entry && ! -L $entry && -O $entry && -x $entry ]] &&
+    [[ $(head -c 4 "$entry") == $'\x7fELF' ]] &&
+    [[ ! -L $native && ( ! -e $native || $entry -ef $native ) ]]; then
+    migrating=true
+  elif [[ ! -f $entry || -L $entry || ! -x $native ]] ||
+    [[ $(head -n 2 "$entry" | tail -n 1) != '# dotfiles-agy-launcher' ]]; then
+    say "  cannot migrate AGY: expected the native binary at ~/.local/bin/agy"
+    CONFLICTS=1
+    return
+  fi
+  say "  preserve the native AGY binary in ~/.local/libexec/antigravity and install the launcher"
+  if ((!APPLY)); then return; fi
+  (
+    temp=$(mktemp -d "${entry%/*}/.agy-launcher.XXXXXXXX")
+    trap 'rm -f -- "$temp/agy"; rmdir -- "$temp"' EXIT
+    install -m 755 "$shim" "$temp/agy"
+    if $migrating; then
+      mkdir -p "${native%/*}"
+      if [[ ! -e $native ]]; then ln -- "$entry" "$native"; fi
+      [[ $entry -ef $native ]]
+    fi
+    mv -fT -- "$temp/agy" "$entry"
+  )
+}
+
 # --- systemd user units --------------------------------------------------------------------------------------
 step_systemd() {
   if ! have systemctl; then say "  no systemctl here"; return 0; fi
@@ -361,12 +395,14 @@ step_check() {
 }
 
 STEPS=(apt tools uvtools npm desktop-tools links systemd snapshots hooks githooks cron check)
+OPTIONAL_STEPS=(agy-launcher)
 selected=()
 for arg in "$@"; do
   case $arg in
     --apply) APPLY=1 ;;
     -h | --help) sed -n '2,12p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
-    *) [[ " ${STEPS[*]} " == *" $arg "* ]] || { say "unknown step: $arg (steps: ${STEPS[*]})"; exit 2; }; selected+=("$arg") ;;
+    *) [[ " ${STEPS[*]} ${OPTIONAL_STEPS[*]} " == *" $arg "* ]] ||
+      { say "unknown step: $arg (steps: ${STEPS[*]} ${OPTIONAL_STEPS[*]})"; exit 2; }; selected+=("$arg") ;;
   esac
 done
 ((${#selected[@]})) || selected=("${STEPS[@]}")

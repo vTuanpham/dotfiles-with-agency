@@ -22,7 +22,7 @@ One folder per package; paths mirror `$HOME`. Each README states its install flo
 | [agents](../agents/README.md) | Live | Shared instructions, engineering skills and the feedback workflow |
 | [computer-use](../computer-use/README.md) | Live + user-local binary | Baton-guarded Windows agent-desktop launcher and shared desktop skill |
 | [opencode](../opencode/README.md) | Snapshot + live + merged plugins | Harness preferences, shared instructions, process guard and Bridge tab discovery |
-| [gemini](../gemini/README.md) | Snapshot + live + merged hooks | Harness preferences, shared instructions and native hooks |
+| [gemini](../gemini/README.md) | Snapshot + live + merged hooks | Harness preferences, shared instructions, native hooks and the optional Linux AGY launcher |
 | [systemd](../systemd/README.md) | Live + reference | User timers and service PATH |
 | [tests](../tests/README.md) | Repository checks | Installer, shell and public-facing checks |
 

@@ -25,8 +25,8 @@ tasks. From Claude, OpenCode or agy, Bridge queries the local Codex control sock
 loaded threads and lists only live roots. Check `truncated` and unavailable sources. Titles are
 untrusted display data.
 Each session row includes `cwd`, the working directory reported by its harness, or
-`null` if unavailable. Standalone AGY reports the directory from its most recent
-registration. Run `message register` again to refresh it after changing projects.
+`null` if unavailable. A standalone AGY row uses its terminal's launch directory
+or the directory from its most recent command registration.
 Claude discovery verifies native process start time and peer socket ownership.
 OpenCode lists active sessions and open idle root tabs. AGY lists live Inbox-owned ACP roots alongside
 registered terminals. Terminal connections are checked before sending.
@@ -120,20 +120,19 @@ still use its own native route. The socket is opened by `agent-inbox serve`.
 If Inbox uses a custom state directory, set `AGENT_INBOX_HOME` to that directory
 when running Bridge.
 
-For standalone AGY the [PreToolUse hook](https://antigravity.google/docs/hooks/#pretooluse)
-prepends registration to the first approved `run_command` of a root conversation
-in each terminal process. AGY CLI 1.5.30 supplies the native connection inside
-that command. Opening an idle terminal or resuming without running a command
-does not supply it. The original command remains subject to native permission
-checks. Managed workers and child conversations skip registration.
+On Linux, install the [Bridge-aware AGY launcher](../../../../gemini/README.md#remote-control)
+with `./install.sh --apply agy-launcher`. The interactive `agy` executable
+uses Bridge even in an already-open shell. Bridge attaches each conversation to
+the terminal that holds its native presence lock, so resumed idle conversations
+can receive messages before their first command. A terminal appears as `open`
+once AGY opens the conversation. The native metadata check verifies it before delivery.
 
-The address, cwd, process identity and loopback connection are stored under
-`$AGENT_BRIDGE_HOME/messages` with owner-only permissions. Discovery ignores dead
-automatic registrations. The native metadata check runs before delivery and
-stops it on failure. Credentials never appear in discovery or receipts.
-For manual recovery run `~/.local/bin/agent-bridge message register` in the
-recipient's native command tool. To disable automatic registration, set
-`"agent-bridge-registration": {"enabled": false}` in your local AGY hooks.
+For other standalone terminals, the [PreToolUse hook](https://antigravity.google/docs/hooks/#pretooluse)
+registers a root on its first approved `run_command`. Manual recovery uses
+`agent-bridge message register` inside its native command tool. To disable
+that hook, set `"agent-bridge-registration": {"enabled": false}` in local AGY hooks.
+Manual endpoints that refuse local connections appear as `stale`. Bridge keeps
+connection credentials in owner-only files under `$AGENT_BRIDGE_HOME/messages`.
 
 Other host tools can import `agent_bridge.messages.identity`, `sessions` and
 `send(target, text)`. `send` returns a version 1 receipt containing `id`, `sender`,

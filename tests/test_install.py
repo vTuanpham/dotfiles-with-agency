@@ -19,6 +19,25 @@ def install(home, *args):
 
 
 class InstallTests(unittest.TestCase):
+    def test_agy_launcher_preserves_the_native_executable_and_is_idempotent(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            entry = home / ".local/bin/agy"
+            native = home / ".local/libexec/antigravity/agy"
+            entry.parent.mkdir(parents=True)
+            entry.write_bytes(b"\x7fELFfixture")
+            entry.chmod(0o755)
+            original = entry.stat()
+            self.assertEqual(install(home, "agy-launcher").returncode, 0)
+            self.assertFalse(native.exists())
+
+            for _ in range(2):
+                result = install(home, "--apply", "agy-launcher")
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual(native.stat().st_ino, original.st_ino)
+            self.assertEqual(entry.read_bytes(), (root / "gemini/.local/bin/agy").read_bytes())
+            self.assertFalse(entry.is_symlink())
+
     def test_a_dry_run_changes_nothing(self):
         with tempfile.TemporaryDirectory() as tmp:
             result = install(tmp, "links", "snapshots")
