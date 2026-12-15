@@ -59,6 +59,27 @@ class InstallTests(unittest.TestCase):
             self.assertEqual(entry.read_bytes(), entry_bytes)
             self.assertEqual(native.read_bytes(), native_bytes)
 
+    def test_agy_launcher_runs_native_usage_with_an_isolated_home(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            installation = Path(tmp) / "owner" / ".local"
+            entry = installation / "bin/agy"
+            native = installation / "libexec/antigravity/agy"
+            entry.parent.mkdir(parents=True)
+            native.parent.mkdir(parents=True)
+            entry.write_bytes((root / "gemini/.local/bin/agy").read_bytes())
+            native.write_text('#!/bin/sh\nprintf "%s\\n" "$HOME" "$@"\n')
+            entry.chmod(0o755)
+            native.chmod(0o755)
+            home = Path(tmp) / "quota-home"
+            home.mkdir()
+            args = ["--output-format", "json", "-p=/usage"]
+
+            result = subprocess.run([str(entry), *args], env={**os.environ, "HOME": str(home)},
+                                    capture_output=True, text=True, cwd=home)
+
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout.splitlines(), [str(home), *args])
+
     def test_a_dry_run_changes_nothing(self):
         with tempfile.TemporaryDirectory() as tmp:
             result = install(tmp, "links", "snapshots")

@@ -1,6 +1,8 @@
 #!/bin/sh
 # dotfiles-agy-launcher
-native="$HOME/.local/libexec/antigravity/agy"
+# Quota refreshes set HOME to an isolated login directory.
+launcher=$(readlink -f -- "$0") || exit 1
+native="${launcher%/bin/agy}/libexec/antigravity/agy"
 if [ -r /proc/self/stat ] && [ -t 0 ] && [ -t 1 ] &&
     [ -z "${AGENT_BRIDGE_WORKER:-}" ] && command -v agent-bridge >/dev/null 2>&1; then
     case ${1-} in
