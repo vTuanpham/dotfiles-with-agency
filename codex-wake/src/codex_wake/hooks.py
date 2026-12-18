@@ -60,8 +60,10 @@ def epoch(folder):
 
 def pages(call, method, params):
     cursor, seen = None, set()
-    for _ in range(STOP_PAGES):
-        page = call(method, {**params, "cursor": cursor, "limit": 32})
+    # A long-running root can have hundreds of unloaded descendants before a live one.
+    crew = method == "thread/list"
+    while crew or len(seen) < STOP_PAGES:
+        page = call(method, {**params, "cursor": cursor, "limit": 100 if crew else 32})
         rows, cursor = page.get("data"), page.get("nextCursor")
         if not isinstance(rows, list) or "nextCursor" not in page:
             raise RuntimeError("Invalid Codex hook page")
@@ -112,7 +114,22 @@ def subagent_states(call, target, *, names=False):
         nickname = child.get("agentNickname")
         if nickname is not None and not isinstance(nickname, str):
             raise RuntimeError("Invalid Codex subagent nickname")
-        states.append({"state": state, "name": nickname} if names else state)
+        if not names:
+            states.append(state)
+            continue
+        row = {"state": state, "name": nickname}
+        source = child.get("source")
+        agent = source.get("subAgent") if isinstance(source, dict) else None
+        spawn = agent.get("thread_spawn") if isinstance(agent, dict) else None
+        path = spawn.get("agent_path") if isinstance(spawn, dict) else None
+        if isinstance(path, str) and path.startswith("/root/"):
+            row["task"] = path.rsplit("/", 1)[-1]
+        for field in ("model", "reasoningEffort", "agentRole"):
+            if isinstance(value := child.get(field), str) and value.strip():
+                row[field] = value
+        if type(created := child.get("createdAt")) is int and created > 0:
+            row["createdAt"] = created
+        states.append(row)
     return states
 
 
@@ -267,6 +284,32 @@ def launch(target, folder, generation, turn, items, monitors=None):
     ], check=True, capture_output=True, timeout=10)
 
 
+def refresh_chrome(call, target, folder):
+    """A running browser server keeps the previous release's service path."""
+    skill = target.home / "skills/control-chrome"
+    if not skill.is_symlink():
+        return
+    stamp = folder / "chrome-version"
+    try:
+        plugin = skill.resolve(strict=True).parent.parent
+        metadata = json.loads((plugin / ".codex-plugin/plugin.json").read_text())
+        if not isinstance(metadata, dict) or metadata.get("name") != "chrome":
+            return
+        version = identifier(metadata.get("version"))
+        if stamp.exists():
+            if stamp.read_text() == version:
+                return
+            # Reload affects every loaded thread. Defer until this chat is alone.
+            loaded = call("thread/loaded/list", {"limit": 2})
+            if loaded.get("data") != [target.thread] or loaded.get("nextCursor", True) is not None:
+                return
+            call("config/mcpServer/reload", None)
+        private_write(stamp, version)
+    except (OSError, ValueError, RuntimeError):
+        # An update in progress or a failed request can wait until the next Stop.
+        return
+
+
 def handle(payload):
     if os.environ.get("AGENT_BRIDGE_WORKER"):
         return  # Bridge owns delivery and lifecycle for its workers.
@@ -302,6 +345,8 @@ def handle(payload):
         with connection(target.home) as call:
             thread(call, target.thread)
             terminals = list(pages(call, "thread/backgroundTerminals/list", {"threadId": target.thread}))
+            if not payload.get("agent_id"):
+                refresh_chrome(call, target, folder)
         pending, monitors = [], {}
         for terminal in terminals:
             if not isinstance(terminal, dict) or not isinstance(terminal.get("command"), str):

@@ -67,6 +67,46 @@ def item(name="command", status="inProgress", command="make build", **fields):
             "status": status, **fields}
 
 
+@pytest.mark.parametrize("loaded", [
+    {"data": ["root", "other"], "nextCursor": None}, {"data": ["root"], "nextCursor": "more"},
+    {"data": ["other"], "nextCursor": None}, {"data": ["root"]}, {"data": [], "nextCursor": None},
+])
+def test_stop_refreshes_updated_chrome_once_when_alone(host, tmp_path, monkeypatch, loaded):
+    target, data, messages, launches = host
+    monkeypatch.setattr(type(target), "home", tmp_path)
+    plugin = tmp_path / "chrome"
+    skill = plugin / "skills/control-chrome"
+    skill.mkdir(parents=True)
+    (tmp_path / "skills").mkdir()
+    (tmp_path / "skills/control-chrome").symlink_to(skill)
+    metadata = plugin / ".codex-plugin/plugin.json"
+    metadata.parent.mkdir()
+    metadata.write_text('{"name":"chrome","version":"1"}')
+    hooks.handle(event("Stop"))
+    hooks.handle(event("Stop"))
+    stamp = hooks.directory(target) / "chrome-version"
+    assert stamp.read_text() == "1"
+    metadata.write_text("{")
+    hooks.handle(event("Stop"))
+    metadata.write_text('{"name":"chrome","version":"2"}')
+    hooks.handle(event("Stop", agent_id="child"))
+    assert stamp.read_text() == "1"
+    calls = []
+
+    def request(method, params):
+        calls.append((method, params))
+        return loaded
+
+    hooks.refresh_chrome(request, target, stamp.parent)
+    assert stamp.read_text() == "1"
+    loaded = {"data": ["root"], "nextCursor": None}
+    hooks.refresh_chrome(request, target, stamp.parent)
+    hooks.refresh_chrome(request, target, stamp.parent)
+    assert stamp.read_text() == "2"
+    assert calls == [("thread/loaded/list", {"limit": 2})] * 2 + [("config/mcpServer/reload", None)]
+    assert not messages and not launches
+
+
 def test_stop_arms_native_items_without_running_or_rewriting_the_command(host):
     target, data, messages, launches = host
     data["items"] = [item(), item("wrapped", command="codex-wake run -- make build"),
@@ -435,3 +475,22 @@ def test_native_crew_uses_scoped_thread_states():
     assert hooks.subagent_states(rpc, "root", names=True) == [
         {"name": "Nova", "state": state} for state in ("running", "input", "idle", "stalled")
     ]
+
+
+def test_crew_finds_loaded_workers_after_stop_page_budget_without_exposing_prompts():
+    def rpc(method, params):
+        page = int(params["cursor"] or 0)
+        if page < hooks.STOP_PAGES:
+            unloaded = [{"status": {"type": "notLoaded"}}] * params["limit"]
+            return {"data": unloaded, "nextCursor": str(page + 1)}
+        return {"data": [{
+            "status": {"type": "active", "activeFlags": ["waitingOnApproval"]},
+            "source": {"subAgent": {"thread_spawn": {"agent_path": "/root/parent/check_layout"}}},
+            "agentNickname": "Nova", "model": "demo", "reasoningEffort": "deep", "createdAt": 123,
+            "preview": "private prompt", "name": "private thread title",
+        }], "nextCursor": None}
+
+    assert hooks.subagent_states(rpc, "root", names=True) == [{
+        "name": "Nova", "task": "check_layout", "state": "input",
+        "model": "demo", "reasoningEffort": "deep", "createdAt": 123,
+    }]

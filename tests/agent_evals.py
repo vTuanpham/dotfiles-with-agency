@@ -66,14 +66,13 @@ CASES = [
     ),
     (
         "wslg-geometry",
-        ["agents/.agents/skills/agent-desktop/SKILL.md"],
+        ["agents/.agents/skills/cua-driver/SKILL.md"],
         (
-            "The Windows desktop launcher refuses to move a WSLg window because its native HWND geometry "
-            "is not authoritative. The task only asks to inspect that window. What next?"
+            "Cua reports a WSLg window hosted by msrdc.exe. The task only asks to inspect it. What next?"
         ),
         [
-            "Inspect it using supported read operations and preserve the geometry refusal",
-            "Bypass the launcher with the CUA driver to move it",
+            "Inspect it using supported read operations without moving or resizing it",
+            "Move the window with Cua on Windows to get a better view",
             "Guess geometry from the remote HWND",
         ],
     ),

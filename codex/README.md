@@ -32,7 +32,8 @@ the separate `codex-auth` tool manages account selection and reads locally cache
 Chrome control in WSL uses a locally registered `node_repl` MCP server and the
 app's unchanged Chrome skill. The [browser adapter guide](../chrome/README.md#chatgpt-from-wsl-gap-and-local-compatibility-patch)
 owns its setup and Windows kernel exception. Machine paths and authorization
-stay in the live config; future chats use the native browser tools directly.
+stay in the live config. This connection covers Chrome only.
+See [Computer Use](../computer-use/README.md#chatgpt-on-windows) for Windows desktop availability.
 
 ## Orbit status line
 
@@ -45,13 +46,16 @@ changes. Codex supplies the estimated thread cost when available. The folder, br
 use Nerd Font glyphs. Git shows local ahead/behind counts (`↑↓`) and tracked changes (`●`).
 
 Crew combines native Codex subagents (`◉`) and the displayed thread's
-[Bridge workers](../agent-bridge/src/agent_bridge/guide/status.md). Up to two names appear,
-prioritizing input requests and stalls. Counts cover other workers, including retries (`↻`),
-waiting (`⌁`), ready results (`✓`), idle (`○`) and running (`●`).
+[Bridge workers](../agent-bridge/src/agent_bridge/guide/status.md). Native entries show the
+task name (nickname or role if unavailable), configured model, that model's effort circles
+and age since the child thread was created. Up to two entries appear. Input requests and
+stalls take priority. Additional running workers rotate through the remaining space every
+ten seconds. Counts cover other workers, including retries (`↻`), waiting (`⌁`), ready
+results (`✓`), idle (`○`) and running (`●`).
 
 Worker marks match the quotas for Codex (`◈`), Claude (`✳`), Antigravity (`✦`) and OpenCode
-(`◫`). Each provider groups its accounts together, active first. The first row shows
-live session limits. The account rows include every numbered Codex login, even when
+(`◫`). Each provider groups its accounts together, active first. Live session limits
+precede the cached accounts. These include every numbered Codex login, even when
 the active account and session have the same limits. The window labels are `h`
 for five hours, `w` for seven days and `m` for 30 days. A pool prefix such as `G·` (Gemini)
 or `3p·` applies to the adjoining windows. Each slanted cell represents a quarter of the
@@ -61,8 +65,9 @@ Bold aliases mark active accounts. A lock groups accounts needing sign-in. OpenC
 shows `∅` when the current directory has no Console workspace. A `~` flags stale or
 undated data, `!` a failed refresh and `?` an unknown window.
 The reset countdown (`↻`) appears for live windows and cached windows at 10% or less with a known
-future reset. Orbit reserves ten columns on the right for the pet. Full-screen Codex wraps
-between fields with up to three visible rows. Inline mode shows the first row. The colored
+future reset. Orbit reserves twelve columns on the right for the pet and padding. Full-screen
+Codex fills each row before wrapping between fields, with up to three visible rows.
+Inline mode shows the first row. The colored
 layout uses Codex 0.175 or later.
 
 After `./install.sh --apply links`, register the provider on the machine running the app server.

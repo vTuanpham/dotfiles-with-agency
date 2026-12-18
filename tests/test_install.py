@@ -99,7 +99,6 @@ class InstallTests(unittest.TestCase):
                          ".local/libexec/chatgpt-browser-idle.py", ".codex/skills/codex-wake", ".codex/statusline.py",
                          ".local/libexec/agent-process-guard.py", ".claude/hooks/rtk.py",
                          ".claude/hooks/resource-context.py",
-                         ".local/bin/agent-desktop",
                          ".config/opencode/plugins/agent-process-guard.js",
                          ".config/opencode/bridge-tabs",
                          ".config/systemd/user/agent-lab-gc.timer",
@@ -109,7 +108,7 @@ class InstallTests(unittest.TestCase):
                 self.assertTrue(str(link.resolve()).startswith(str(root)), name)
             for skill in ("correct", "benchmark-checklist", "create-verification-skill",
                           "maintain-verification-skill", "how", "why", "blast-radius", "arena", "unslop",
-                          "python-project", "agent-lab", "agent-desktop"):
+                          "python-project", "agent-lab", "cua-driver"):
                 source = root / "agents/.agents/skills" / skill
                 self.assertTrue((source / "SKILL.md").is_file(), skill)
                 for directory in (".agents/skills", ".claude/skills", ".gemini/config/skills"):

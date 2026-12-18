@@ -1,4 +1,4 @@
-#!/usr/bin/env -S uv run --script
+#!/usr/bin/env -S uv run --offline --no-cache --script
 # /// script
 # requires-python = ">=3.11"
 # ///
@@ -144,6 +144,21 @@ def discover():
     return home, manifest, load_setup(home, manifest)
 
 
+def client_paths():
+    """Resolve the linked app skill locally. Registry discovery owns first install and repairs."""
+    skill = (Path.home() / ".codex/skills/control-chrome/SKILL.md").resolve()
+    plugin = skill.parent.parent.parent
+    client = plugin / "scripts/browser-client.mjs"
+    if skill.is_file() and client.is_file() and plugin.name == "chrome":
+        plugin_version(plugin, "chrome")
+        path = PureWindowsPath(subprocess.check_output(
+            ["wslpath", "-w", str(client)], stdin=subprocess.DEVNULL, encoding="utf-8",
+        ).rstrip("\r\n"))
+        if path.is_absolute() and path.drive.endswith(":"):
+            return {"skill": str(skill), "client_url": path.as_uri()}
+    return discover()[2][3]
+
+
 def register_linux(root, manifest):
     if not root.is_dir():
         raise ValueError("Pass an existing Chrome user-data directory, not a profile subdirectory")
@@ -235,10 +250,11 @@ def main():
         return doctor(args.user_data_dir)
     if (args.mode == "register-linux") != (args.user_data_dir is not None):
         parser.error("register-linux requires a Chrome user-data directory; other modes take none")
-    home, manifest, (_, command, env, paths) = discover()
     if args.mode == "paths":
-        print(json.dumps(paths))
-    elif args.mode == "register-linux":
+        print(json.dumps(client_paths()))
+        return
+    home, manifest, (_, command, env, _) = discover()
+    if args.mode == "register-linux":
         register_linux(args.user_data_dir.expanduser().absolute(), manifest)
     else:
         os.chdir(home)

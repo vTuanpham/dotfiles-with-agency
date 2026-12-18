@@ -20,7 +20,7 @@ One folder per package; paths mirror `$HOME`. Each README states its install flo
 | [agent-session](../agent-session/README.md) | Library | The calling conversation's identity, shared by the tools above |
 | [portlink](../portlink/README.md) | uv tool | Private preview URLs, QR codes and route expiry |
 | [agents](../agents/README.md) | Live | Shared instructions, engineering skills and the feedback workflow |
-| [computer-use](../computer-use/README.md) | Live + user-local binary | Baton-guarded Windows agent-desktop launcher and shared desktop skill |
+| [computer-use](../computer-use/README.md) | Live skill + external driver | Cua for Windows desktop work from WSL with visible cursors and background actions |
 | [opencode](../opencode/README.md) | Snapshot + live + merged plugins | Harness preferences, shared instructions, process guard and Bridge tab discovery |
 | [gemini](../gemini/README.md) | Snapshot + live + merged hooks | Harness preferences, shared instructions, native hooks and the optional Linux AGY launcher |
 | [systemd](../systemd/README.md) | Live + reference | User timers and service PATH |

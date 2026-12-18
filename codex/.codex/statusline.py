@@ -12,6 +12,7 @@ from datetime import datetime
 from functools import partial
 from itertools import groupby
 from pathlib import PurePath
+from typing import NamedTuple
 
 URI = "ui://orbit-statusline/footer"
 # Provider colors carry through to their running workers.
@@ -53,11 +54,20 @@ HARNESSES = {"codex": ("◈", TEAL), "claude": ("✳", PEACH),
              "agy": ("✦", MAUVE), "opencode": ("◫", SKY), "native": ("◉", TEAL)}
 ACCOUNT_HARNESSES = {"codex": "Codex", "claude": "Claude", "agy": "Agy", "opencode": "OpenCode"}
 WINDOWS = {300: "h", 10080: "w", 43200: "m"}
-PET_COLUMNS = 10
+PET_COLUMNS = 12
 EFFORT_COLORS = (TEAL, GREEN, AMBER, PEACH, MAROON, PINK, MAUVE)
 SPARK = "▁▂▃▄▅▆▇█"
 NODE_LIMIT = 256
 EXECUTOR = ThreadPoolExecutor(max_workers=3)
+
+
+class Worker(NamedTuple):
+    state: str
+    backend: str
+    name: str | None
+    model: str | None = None
+    effort: str | None = None
+    created: int | None = None
 
 
 def load_efforts(_selection):
@@ -100,7 +110,7 @@ def crew_workers(thread_id):
             elif state in ("waiting_for_heavy", "paused") or job.get("waiting"):
                 state = "waiting"
             if state in CREW_STATES:
-                workers.append((state, job.get("backend"), job.get("name")))
+                workers.append(Worker(state, job.get("backend"), job.get("name")))
         return tuple(workers)
     except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError):
         return ()
@@ -113,9 +123,18 @@ def native_workers(thread_id):
             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=4, check=True,
         )
         states = json.loads(result.stdout)
-        if isinstance(states, list):
-            return tuple((row["state"], "native", row.get("name")) for row in states
-                         if isinstance(row, dict) and row.get("state") in CREW_STATES)
+        if not isinstance(states, list):
+            return ()
+        workers = []
+        for row in states:
+            if not isinstance(row, dict) or row.get("state") not in CREW_STATES:
+                continue
+            name = row.get("task") or row.get("name") or row.get("agentRole")
+            model, effort, created = row.get("model"), row.get("reasoningEffort"), row.get("createdAt")
+            if all(value is None or isinstance(value, str) for value in (name, model, effort)):
+                workers.append(Worker(row["state"], "native", name, model, effort,
+                                      created if type(created) is int and created > 0 else None))
+        return tuple(workers)
     except (OSError, subprocess.SubprocessError, ValueError, TypeError):
         pass
     return ()
@@ -349,8 +368,8 @@ def account_batches(rows):
 
 
 def cached_quotas(accounts, now):
-    """Keep simple providers together and give multi-account or multi-pool readings room."""
-    compact, expanded = [], []
+    """Wrap between accounts and window pairs, keeping each provider together."""
+    fields = []
     for backend, title in ACCOUNT_HARNESSES.items():
         rows = sorted((row for row in accounts if row["backend"] == backend), key=lambda row: not row["active"])
         if not rows:
@@ -387,20 +406,15 @@ def cached_quotas(accounts, now):
                                        reset=cached_reset(window, now)))
                     last_pool = pool
                 groups.append(item(*parts))
-        target = compact if len(groups) == 1 or backend == "codex" else expanded
-        if target:
-            groups[0] = section(*groups[0]["children"])
-        target.extend(groups)
-    return [line for line in (compact, expanded) if line]
+        groups[0] = section(*groups[0]["children"])
+        fields.extend(groups)
+    return fields
 
 
-def effort_indicator(model):
-    effort = model.get("reasoning_level")
+def effort_indicator(model_id, effort):
     if not effort:
         return None
-    if model_id := model.get("id"):
-        # A selection change triggers a fresh catalog. Known models can use the last one meanwhile.
-        EFFORT_INVENTORY.read(f"{model_id} {effort}")
+    if model_id:
         levels = (EFFORT_INVENTORY.result or {}).get(model_id, ())
         if effort in levels:
             filled = levels.index(effort) + 1
@@ -412,25 +426,41 @@ def effort_indicator(model):
     return [span(label(effort, 12), DIM)]
 
 
-def crew_field(workers):
-    counts = Counter(state for state, _, _ in workers)
-    parts = [span("Crew", DIM)]
-    priorities = (*URGENT, "running")
-    active = [worker for worker in workers if worker[0] in priorities]
-    active.sort(key=lambda worker: priorities.index(worker[0]))
-    for state, backend, name in active[:2]:
-        mark, color = HARNESSES.get(backend, CREW_STATES["running"])
-        parts.append(span(f" {mark}", color))
-        if isinstance(name, str) and (short := label(name, 12)):
-            parts.append(span(short, "primary"))
-        if state in URGENT:
-            symbol, ink = CREW_STATES[state]
-            parts.append(span(f" {symbol} {state}", ink, bold=True))
-        counts[state] -= 1
+def crew_fields(workers, now):
+    counts = Counter(worker.state for worker in workers)
+    visible = [worker for state in URGENT for worker in workers if worker.state == state][:2]
+    running = [worker for worker in workers if worker.state == "running"]
+    slots = 2 - len(visible)
+    if slots and len(running) > slots:
+        offset = (now // 10 * slots) % len(running)
+        running = running[offset:] + running[:offset]
+    visible.extend(running[:slots])
+    counts.subtract(worker.state for worker in visible)
+    summary = [span("Crew", DIM)]
     for state, (mark, color) in CREW_STATES.items():
         if counts[state]:
-            parts.append(span(f" {mark}{counts[state]}", color))
-    return section(*parts)
+            summary.append(span(f" {mark}{counts[state]}", color))
+    fields = [section(*summary)]
+    for index, worker in enumerate(visible):
+        mark, color = HARNESSES.get(worker.backend, CREW_STATES["running"])
+        parts = [span(mark, color)]
+        if isinstance(worker.name, str) and (short := label(worker.name, 18)):
+            parts.append(span(" " + short.replace("_", " "), "primary", bold=True))
+        if worker.state in URGENT:
+            symbol, ink = CREW_STATES[worker.state]
+            parts.append(span(f" {symbol} {worker.state}", ink, bold=True))
+        if worker.model:
+            name = worker.model.removeprefix("gpt-").replace("-", " ").title()
+            parts.append(span(" " + label(name, 14), LAVENDER))
+        if effort := effort_indicator(worker.model, worker.effort):
+            parts.extend([" ", *effort])
+        if worker.created is not None and worker.created <= now:
+            minutes, seconds = divmod(now - worker.created, 60)
+            hours, minutes = divmod(minutes, 60)
+            age = f"{hours}h{minutes:02}m" if hours else f"{minutes}m" if minutes else f"{seconds}s"
+            parts.append(span(" " + age, DIM))
+        fields.append(section(*parts) if index else item(*parts))
+    return fields
 
 
 def context_trend(thread_id, remaining, minute):
@@ -457,28 +487,34 @@ def render(state):
     cwd = thread.get("workspace", {}).get("cwd")
     now = int(time.time())
     context = (thread.get("usage") or {}).get("context") or {}
+    thread_id = thread.get("id")
+    busy = agent in {"working", "thinking", "waiting"}
+    workers = NATIVE.read(thread_id, busy=busy) + CREW.read(thread_id, busy=busy)
+    # One catalog covers every model. Refresh once when the selection changes.
+    selections = {(w.model, w.effort) for w in workers if w.model and w.effort and w.state != "idle"}
+    if isinstance(model.get("id"), str) and isinstance(model.get("reasoning_level"), str):
+        selections.add((model["id"], model["reasoning_level"]))
+    if selections:
+        EFFORT_INVENTORY.read(json.dumps(sorted(selections)))
 
-    # Wrap between complete fields, keeping the session and its limits first.
+    # Keep active workers visible even when the terminal only fits a few fields.
     frames, ink = ORBIT.get(agent, ORBIT["ready"])
     model_name = label(model.get("display_name") or "Codex", 30) or "Codex"
     model_name = re.sub(r"^GPT-(\d+(?:\.\d+)?)[ -]*", r"\1 ", model_name).rstrip()
     session = [span(frames[now % len(frames)], ink, bold=True), " ", span(model_name, LAVENDER, bold=True)]
-    if effort := effort_indicator(model):
+    if effort := effort_indicator(model.get("id"), model.get("reasoning_level")):
         session += [" ", *effort]
     if model.get("service_tier") in ("fast", "priority"):
         session.append(span(f" {BOLT}", AMBER))
     fields = [item(*session)]
+    if workers:
+        fields.extend(crew_fields(workers, now))
 
-    thread_id = thread.get("id")
-    busy = agent in {"working", "thinking", "waiting"}
     if cwd:
         directory = PurePath(cwd)
         if name := label(directory.name or directory.anchor, 22):
             fields.append(section(span(FOLDER, SKY), " ", span(name, "primary")))
         fields.extend(GIT.read(cwd, busy=busy))
-
-    if workers := NATIVE.read(thread_id, busy=busy) + CREW.read(thread_id, busy=busy):
-        fields.append(crew_field(workers))
 
     remaining = remaining_percent(context.get("used_percentage"))
     trend = context_trend(thread_id, remaining, now // 60)
@@ -507,21 +543,12 @@ def render(state):
         fields.append(section(span(HARNESSES["codex"][0], TEAL), " ", *joined(windows, "  ")))
     props = {"gap": 1, "rowGap": 0, "wrap": "wrap"}
     tree = {"type": "row", "props": props, "children": fields}
-    lines = [tree]
-    budget = NODE_LIMIT - nodes(tree) - 3  # Column, outer row and spacer.
-    for groups in cached_quotas(quota_readings(cwd), now):
-        budget -= 1
-        visible = []
-        for group in groups:
-            budget -= nodes(group)
-            if budget < 0:
-                break
-            visible.append(group)
-        if not visible:
+    budget = NODE_LIMIT - nodes(tree) - 2  # Outer row and spacer.
+    for group in cached_quotas(quota_readings(cwd), now):
+        budget -= nodes(group)
+        if budget < 0:
             break
-        lines.append({"type": "row", "props": props, "children": visible})
-    if len(lines) > 1:
-        tree = {"type": "col", "props": {"gap": 0}, "children": lines}
+        fields.append(group)
     version = (state.get("app") or {}).get("cli_version", "").split("-", 1)[0].split(".")
     if (len(version) != 3 or not all(part.isascii() and part.isdecimal() for part in version)
             or tuple(map(int, version)) < (0, 175, 0)):

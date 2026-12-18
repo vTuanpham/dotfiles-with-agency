@@ -88,7 +88,7 @@ class OrbitTests(unittest.TestCase):
         self.assertEqual(trees[1], f"○ Other Model ┊ {chr(0xF07C)} newproject")
         line, margin = trees[0]["children"]
         self.assertEqual(margin["type"], "spacer")
-        self.assertEqual(trees[0]["props"], {"wrap": "nowrap", "gap": 10})
+        self.assertEqual(trees[0]["props"], {"wrap": "nowrap", "gap": 12})
         self.assertEqual(line["props"]["rowGap"], 0)
         codex = line["children"][-1]["children"]
         percents = {node["children"][0]: node["props"]["color"] for node in codex
@@ -133,11 +133,10 @@ class OrbitTests(unittest.TestCase):
             orbit.CREW.pending.result(timeout=2)
             orbit.NATIVE.pending.result(timeout=2)
             crew = orbit.plain(orbit.render(one))
-            self.assertIn("Crew ✳audit ? input", crew)
-            self.assertIn("!1 ↻1 ⌁1 ✓1 ○1 ●2", crew)
-            self.assertEqual(orbit.plain(orbit.crew_field([("running", "native", "Nova"),
-                                                          ("running", "claude", "audit")])),
-                             "┊ Crew ◉Nova ✳audit")
+            self.assertIn("Crew !1 ↻1 ⌁1 ✓1 ○1 ●2 ✳ audit ? input", crew)
+            mixed = [orbit.Worker("running", "native", "Nova"), orbit.Worker("running", "claude", "audit")]
+            self.assertEqual(list(map(orbit.plain, orbit.crew_fields(mixed, 0))),
+                             ["┊ Crew", "◉ Nova", "┊ ✳ audit"])
             self.assertIn(["--root", "codex:one"], [item.args[0][-2:] for item in run.call_args_list])
             self.assertIn(["--thread", "one"], [item.args[0][-2:] for item in run.call_args_list])
             self.assertEqual(leaves(orbit.render(two)), ["○", "Codex"])
@@ -148,25 +147,65 @@ class OrbitTests(unittest.TestCase):
         probe = subprocess.CompletedProcess([], 0, stdout=json.dumps(inventory))
         with patch.object(orbit.subprocess, "run", return_value=probe):
             model = {"id": "test", "reasoning_level": "high"}
-            orbit.effort_indicator(model)
+            state = {"thread": {"model": model}}
+            orbit.render(state)
             orbit.EFFORT_INVENTORY.pending.result(timeout=2)
-            indicator = orbit.effort_indicator(model)
+            orbit.render(state)
+            indicator = orbit.effort_indicator("test", "high")
             self.assertEqual(orbit.plain(orbit.item(*indicator)), "●●●○○○")
             self.assertEqual([node["props"]["color"] for node in indicator],
                              [orbit.TEAL, orbit.GREEN, orbit.AMBER, orbit.TRACK])
             inventory["models"][0]["efforts"] = ["quiet", "high", "deep", "steady", "a", "b", "c", "d", "e"]
             probe.stdout = json.dumps(inventory)
             model["reasoning_level"] = "d"
-            self.assertEqual(leaves(orbit.item(*orbit.effort_indicator(model))), ["d"])
+            self.assertEqual(orbit.render(state), "○ Codex d")
             orbit.EFFORT_INVENTORY.pending.result(timeout=2)
-            self.assertEqual(orbit.plain(orbit.item(*orbit.effort_indicator(model))), "●●●●●●●●○")
+            self.assertEqual(orbit.render(state), "○ Codex ●●●●●●●●○")
             model["reasoning_level"] = "high"
-            self.assertEqual(orbit.plain(orbit.item(*orbit.effort_indicator(model))), "●●○○○○○○○")
-            self.assertEqual(leaves(orbit.item(*orbit.effort_indicator({**model, "id": "unknown"}))), ["high"])
+            self.assertEqual(orbit.render(state), "○ Codex ●●○○○○○○○")
+            model["id"] = "unknown"
+            self.assertEqual(orbit.render(state), "○ Codex high")
             orbit.EXECUTOR.shutdown()
         self.assertEqual(orbit.context_trend("one", 99, 1), "")
         self.assertEqual(orbit.context_trend("one", 75, 2), "█▁")
         self.assertEqual(orbit.context_trend("two", 80, 3), "")
+
+    def test_native_details_wrap_as_units_and_share_one_model_catalog(self):
+        orbit = load_orbit()
+        state = {"app": {"cli_version": "0.178.0"}, "thread": {
+            "model": {"id": "parent", "reasoning_level": "low"}, "id": "root",
+        }}
+        rows = [
+            {"state": "running", "task": "check_layout", "name": "Nova", "model": "gpt-6-demo",
+             "reasoningEffort": "deep", "createdAt": 500, "preview": "private"},
+            {"state": "input", "name": "Sky", "model": "other", "reasoningEffort": "new", "createdAt": 900},
+        ]
+        catalog = {"models": [{"id": "parent", "efforts": ["low", "high"]},
+                              {"id": "gpt-6-demo", "efforts": ["low", "medium", "deep", "extra"]}]}
+        def probe(command, **_):
+            value = rows if command[0] == "codex-wake" else catalog
+            return subprocess.CompletedProcess(command, 0, stdout=json.dumps(value))
+
+        with (patch.object(orbit.subprocess, "run", side_effect=probe) as run,
+              patch.object(orbit.time, "time", return_value=638),
+              patch.object(orbit.CREW, "read", return_value=())):
+            workers = orbit.native_workers("root")
+            with patch.object(orbit.NATIVE, "read", return_value=workers):
+                orbit.render(state)
+                orbit.EFFORT_INVENTORY.pending.result(timeout=2)
+                tree = orbit.render(state)
+            self.assertEqual([c.args[0][0] for c in run.call_args_list], ["codex-wake", "model-guide"])
+        orbit.EXECUTOR.shutdown()
+        fields = tree["children"][0]["children"]
+        self.assertEqual(list(map(orbit.plain, fields)), [
+            "○ Codex ●○", "┊ Crew", "◉ Sky ? input Other new", "┊ ◉ check layout 6 Demo ●●●○ 2m",
+        ])
+        mixed = [*workers, orbit.Worker("running", "claude", "audit")]
+        for now, expected in [(640, "check layout"), (650, "audit")]:
+            summary, urgent, running = map(orbit.plain, orbit.crew_fields(mixed, now))
+            self.assertEqual(summary, "┊ Crew ●1")
+            self.assertIn("Sky ? input", urgent)
+            self.assertIn(expected, running)
 
     def test_cached_harness_quota_keeps_pools_and_unknown_values(self):
         orbit = load_orbit()
@@ -182,24 +221,23 @@ class OrbitTests(unittest.TestCase):
                  "resets": "2026-01-01T01:00:00Z"},
             ],
         }, {"backend": "opencode", "account": "current", "active": False, "freshness": "unknown", "windows": []})
-        groups, = orbit.cached_quotas(accounts, 1767225600)
+        groups = orbit.cached_quotas(accounts, 1767225600)
         self.assertEqual([orbit.plain(node) for node in groups],
-                         ["✳ Claude 01~ h ?", "┊ ✦ Agy a1 G·w 100% ▰▰▰▰  3p·h 1% ▱▱▱▱ ↻1h00m", "┊ ◫ OpenCode ?"])
-        active, inactive = groups[0]["children"][1], groups[1]["children"][2]
+                         ["┊ ✳ Claude 01~ h ?", "┊ ✦ Agy a1 G·w 100% ▰▰▰▰  3p·h 1% ▱▱▱▱ ↻1h00m", "┊ ◫ OpenCode ?"])
+        active, inactive = groups[0]["children"][2], groups[1]["children"][2]
         self.assertEqual((active["props"]["weight"], inactive["props"]["weight"]), ("bold", "normal"))
         second = {**accounts[1], "account": "a2", "windows": [{"label": "7d", "remaining_percent": 42}]}
         accounts[1]["windows"].extend([
             {"label": "weekly", "pool_id": "3p-weekly", "source_window": "weekly", "remaining_percent": 50},
             {"label": "5h", "pool_id": "3p-5h", "source_window": "5h", "remaining_percent": 25},
         ])
-        compact, expanded = orbit.cached_quotas((*accounts, second), 1767225600)
-        self.assertEqual(list(map(orbit.plain, compact)), ["✳ Claude 01~ h ?", "┊ ◫ OpenCode ?"])
-        grouped = " ".join(map(orbit.plain, expanded))
+        grouped = " ".join(map(orbit.plain, orbit.cached_quotas((*accounts, second), 1767225600)))
+        self.assertTrue(grouped.startswith("┊ ✳ Claude 01~ h ? ┊ ✦ Agy"))
         self.assertEqual(grouped.count("Agy"), 1)
         self.assertEqual(grouped.count("a1"), 1)
         self.assertIn("3p·w 50% ▰▰▱▱ h 25%", grouped)
         self.assertLess(grouped.index("h 25%"), grouped.index("a2"))
-        self.assertTrue(grouped.endswith("a2 w 42% ▰▰▱▱"))
+        self.assertTrue(grouped.endswith("a2 w 42% ▰▰▱▱ ┊ ◫ OpenCode ?"))
 
     def test_quota_cache_then_due_refresh_and_account_states(self):
         orbit = load_orbit()
@@ -226,7 +264,7 @@ class OrbitTests(unittest.TestCase):
                 ["agent-accounts", "snapshot"], ["agent-accounts", "refresh", "--backend", "all", "--if-stale"],
             ])
         orbit.EXECUTOR.shutdown()
-        groups, = orbit.cached_quotas(result, 0)
+        groups = orbit.cached_quotas(result, 0)
         line = " ".join(map(orbit.plain, groups))
         self.assertIn("Codex 01 w 83% ▰▰▰▱", line)
         self.assertIn("02 03", line)
@@ -247,7 +285,8 @@ class OrbitTests(unittest.TestCase):
         with patch.object(orbit, "quota_readings", return_value=accounts):
             tree = orbit.render(state)
         orbit.EXECUTOR.shutdown()
-        self.assertEqual(tree["children"][0]["type"], "col")
+        self.assertEqual(tree["children"][0]["type"], "row")
+        self.assertEqual(tree["children"][0]["props"]["wrap"], "wrap")
         self.assertIn("Claude 00", orbit.plain(tree))
         self.assertLessEqual(orbit.nodes(tree), orbit.NODE_LIMIT)
 

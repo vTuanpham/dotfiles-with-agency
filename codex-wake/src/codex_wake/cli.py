@@ -46,7 +46,7 @@ def main(argv=None):
     commands.add_parser("hook", help="internal host lifecycle hook (JSON on stdin)")
     crew = commands.add_parser("crew", help="read this thread's native subagent states as JSON")
     crew.add_argument("--thread", required=True, help="exact parent or ancestor thread ID")
-    crew.add_argument("--names", action="store_true", help="include native nicknames with worker states")
+    crew.add_argument("--names", action="store_true", help="include names, model, effort and creation time")
     crew.add_argument("--home", help="target Codex home (default: CODEX_HOME or ~/.codex)")
     watch = commands.add_parser(
         "monitor", help="watch a condition for a while; the host hook wakes this session on each hit",

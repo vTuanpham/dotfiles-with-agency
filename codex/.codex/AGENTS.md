@@ -1,6 +1,13 @@
 Read `~/.config/agents/AGENTS.md` before starting work and apply its shared
 instructions alongside this file's Codex preferences.
 
+## Browser and desktop
+
+Keep UI work in the current thread. Use ChatGPT's browser or Chrome extension
+for pages and the `cua-driver` skill for Windows desktop apps. Reuse existing
+connections. Report missing controls before switching tools. Start a separate
+chat only on explicit request.
+
 ## Command waits
 
 For ordinary checks that may take seconds, prefer `exec_command` with a 30-second

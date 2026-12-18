@@ -32,6 +32,12 @@ ending the child turn has no corresponding hook: use the
 [bounded native recovery](../codex/.codex/skills/codex-wake/SKILL.md#native-worker-blocked-on-its-root).
 A result being reported does not prove the whole task is done.
 
+`codex-wake crew --thread ID --names` supplies [Orbit](../codex/README.md#orbit-status-line)
+with loaded descendants' states, task names, nicknames, roles, configured models, efforts
+and creation times when available. It follows the selected thread's
+[app-server pages](https://learn.chatgpt.com/docs/app-server)
+and omits prompts, titles and transcripts. Omit `--names` for states alone.
+
 ### Install (user step)
 
 ```sh
@@ -220,6 +226,9 @@ The [Bridge pipe replay](../agent-bridge/tests/fixtures/README.md) also keeps
 interrupt acknowledgement separate from a terminal turn event. Existing hook
 tests cover child completion after a new parent prompt and completed command
 output waiting for an idle parent; neither permits answering a human question.
+
+The root Stop hook also checks for [Chrome plugin updates](../chrome/README.md#chatgpt-from-wsl-gap-and-local-compatibility-patch)
+when the app's skill is linked.
 
 ## Checks and remaining live verification
 

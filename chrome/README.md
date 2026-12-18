@@ -58,6 +58,14 @@ workflow when available; it verifies the app, not this extension connection.
 
 ## ChatGPT from WSL: gap and local compatibility patch
 
+For routine Chrome work, use the linked `control-chrome` skill. Reuse the live
+browser and tab across calls. For a new connection, run `chatgpt-browser paths`
+and use its encoded `client_url` directly in the skill's setup. This reads the
+linked Windows plugin locally. First installation or a missing client requires
+Windows registration discovery. A WSL `/mnt/...` path won't resolve inside the
+Windows runtime. Reserve diagnostics for failures.
+See [Computer Use](../computer-use/README.md#chatgpt-on-windows) for desktop limits.
+
 Start diagnosis with `chatgpt-browser doctor` (read-only). It checks Windows
 native-host/runtime files, Codex's MCP launcher, and configured Linux profiles.
 Use `doctor <user-data-dir>` to require a particular Linux registration; unused
@@ -78,6 +86,12 @@ An existing browser JavaScript session can retain the old client after a plugin
 update. Release its diagnostic tabs, reset that JavaScript session, and bootstrap
 with the current plugin's `scripts/browser-client.mjs`. Verify navigation and a
 page read again; reconnecting the browser handle alone may retain the mismatch.
+
+The [Codex Stop hook](../codex-wake/README.md) remembers the linked Chrome
+plugin's version per chat. When it changes, the hook automatically queues
+[a server refresh](https://learn.chatgpt.com/docs/app-server) for the next turn
+to retire the old `browser-service.mjs` path. Codex refreshes all loaded threads,
+so the hook defers while other chats are loaded. It never replays a browser action.
 
 Each MCP startup reads executable and browser-service paths from the Windows
 app's current `node_repl` configuration. Client and service plugin metadata must
@@ -145,13 +159,7 @@ compatibility path, not official WSL desktop integration or a policy override.
    origins. The generated manifest stays outside Git.
 4. `chatgpt-browser paths` reports the official skill and browser-client URL.
    Link that skill's folder to `~/.codex/skills/control-chrome` locally. Browser
-   actions use the official `js` tool and unchanged skill. During bootstrap,
-   import the returned `client_url`: this runtime uses Windows paths, not WSL
-   `/mnt/...` paths.
-
-   The client is under the **plugin root's** `scripts/`, not under the skill
-   directory. Use the reported `client_url`; a missing `scripts/` beside a linked
-   skill is not evidence that the installed runtime is missing. If MCP startup
+   actions use the official `js` tool and unchanged skill. If MCP startup
    failed, fix and restart `node_repl` before looking for its `js` tool.
 
 The adapter checks the app's configured executables exist, checks client/service
@@ -166,6 +174,11 @@ Check the selected browser instance when both Windows and Linux Chrome are open.
 
 Claude Code sessions first use the [connection preflight](#claude-connection-preflight).
 
+For ChatGPT, reuse the connected browser. For initial setup see
+[the WSL shortcut](#chatgpt-from-wsl-gap-and-local-compatibility-patch).
+Keep provider calls short, one clear action per line. Use the existing tab
+handle directly and read only the page state needed for the next decision.
+
 Retain control while useful to ongoing work or a pending handoff; otherwise
 release this task's resources, preserving user content and needed results.
 
@@ -175,20 +188,14 @@ a window only if no suitable window is open or the user requests one.
 `browser.user.openTabs()` discovers user tabs; an empty `browser.tabs.list()`
 does not mean the user has no browser window open.
 
-Name the browser session and group its controlled tabs under a task label such
-as **🤖 Agent · Research**, using a consistent warm color. Include claimed user
-tabs: claiming an existing tab does not group it automatically. Use the selected
-browser's documented management capability, with IDs returned by that capability.
-Reuse groups created by this task, one per window; respect pinned/shared-group
-restrictions and leave unrelated tabs in place.
-
-Before borrowing a tab, record its original grouping and group appearance.
-On release, close disposable agent-created tabs, remove retained tabs from the
-agent group, and restore borrowed tabs' original grouping. Recreate an original
-group if moving its last tab removed it. Preserve useful results and pending
-handoffs with the browser's native deliverable/handoff controls; a pending
-handoff group can use **Review · Research**. Restore grouping only while the tab
-remains in this task's group, respecting later user changes.
+Name the session when supported. With ChatGPT, let the browser manage task
+visibility. Use tab management only when the user requests organization.
+Batch related actions and their final page read in one call when each step is
+already clear. Pause for new page state or a required confirmation.
+For other tools that require manual grouping, keep one labeled task group per
+window, respect pinned and shared groups, and restore any borrowed tabs' original
+grouping on release unless the user has since moved them. Leave unrelated tabs
+alone. Close disposable task tabs and preserve useful results and pending handoffs.
 
 Use documented task-scoped release controls when available. Where the harness
 owns release at turn end, finalize tab preservation and grouping before that

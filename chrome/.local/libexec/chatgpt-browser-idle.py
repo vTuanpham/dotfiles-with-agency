@@ -68,7 +68,8 @@ def update(db, event):
             db.execute("INSERT OR IGNORE INTO calls VALUES (?, ?, ?, NULL, ?)",
                        (session, turn, call, time.time() + 86400))
             if first:
-                return f"Browser work: follow {GUIDE} for window reuse, visible task groups, tab preservation and task-scoped release."
+                return (f"Browser work: reuse the current connection and window. Keep calls short and combine known "
+                        f"steps with their result check. Follow {GUIDE} for tab preservation and release.")
         elif kind == "PostToolUse":
             call = identity(event, "tool_use_id")
             changed = db.execute("""UPDATE calls SET finished = ?
@@ -110,7 +111,7 @@ def run(event, path, idle_seconds=IDLE_SECONDS):
                 if seconds == 0:
                     return ("Browser-capable JavaScript tool has been idle for five minutes. "
                             "Review control held by this task: keep it for ongoing work or a pending handoff; "
-                            "otherwise preserve needed tabs, restore borrowed grouping and release through "
+                            "otherwise preserve needed tabs and release through "
                             f"supported task-scoped controls. Follow {GUIDE}; leave shared MCP services intact.")
                 time.sleep(min(seconds, 1))
         elif isinstance(result, str):

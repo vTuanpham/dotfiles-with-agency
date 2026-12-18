@@ -82,6 +82,31 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(before, {p: p.read_bytes() for p in self.home.rglob("*") if p.is_file()})
         self.assertFalse((host.parent / "extension-host-config.json").exists())
 
+    def test_linked_skill_resolves_client_locally_without_windows_process(self):
+        source = self.home / "mounted drive/openai-bundled/plugins/chrome"
+        self.metadata(source, "chrome")
+        skill = source / "skills/control-chrome/SKILL.md"
+        skill.parent.mkdir(parents=True)
+        skill.touch()
+        client = source / "scripts/browser-client.mjs"
+        client.parent.mkdir()
+        client.touch()
+        link = self.home / ".codex/skills/control-chrome"
+        link.parent.mkdir()
+        link.symlink_to(skill.parent)
+        with patch.object(browser.Path, "home", return_value=self.home), \
+                patch.object(browser, "discover") as discover, \
+                patch.object(browser.subprocess, "check_output", return_value=(
+                    "C:/a b/ảnh#1/scripts/browser-client.mjs\n")) as convert:
+            paths = browser.client_paths()
+            self.assertEqual(paths["client_url"], "file:///C:/a%20b/%E1%BA%A3nh%231/scripts/browser-client.mjs")
+            self.assertEqual(paths["skill"], str(skill))
+            self.assertEqual(convert.call_args.args[0], ["wslpath", "-w", str(client)])
+            discover.assert_not_called()
+            client.unlink()
+            browser.client_paths()
+            discover.assert_called_once_with()
+
     def test_runtime_updates_follow_the_app_even_when_old_runtime_remains(self):
         for release in ("runtime-2", "runtime-3"):
             for name in ("node.exe", "codex.exe", "node_repl.exe"):
