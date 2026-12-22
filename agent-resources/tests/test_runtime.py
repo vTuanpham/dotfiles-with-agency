@@ -10,6 +10,7 @@ import time
 from pathlib import Path
 
 import pytest
+
 from agent_resources import control, heavy
 from agent_resources.identity import agent_id as resource_agent_id
 from agent_resources.resources import Pressure
@@ -104,7 +105,7 @@ def test_idle_unfit_head_exits_with_error_and_cleans_request(tmp_path, monkeypat
 
     assert error.value.code == 1
     assert "cannot admit after 5 minutes without a running holder" in capsys.readouterr().err
-    assert list(queue.glob("*.request")) == []
+    assert list(queue.glob("*.request*")) == []
 
 
 @pytest.mark.parametrize(

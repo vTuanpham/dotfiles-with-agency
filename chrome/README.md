@@ -204,6 +204,21 @@ released. Keep shared MCP servers and other tasks' browser sessions running.
 The installed Chrome client documents `markDeliverable()` and `markHandoff()`
 for turn-end preservation; these do not themselves end browser control.
 
+### Phone-width checks
+
+Check the page's actual CSS viewport after resizing. A maximized window can
+acknowledge a resize and stay at desktop width. When the extension cannot
+set a viewport, use Chrome's [Device Mode](https://developer.chrome.com/docs/devtools/device-mode/)
+on a dedicated task tab. For manual setup on Windows or Linux, open DevTools
+with `Ctrl+Shift+I`, then toggle the device toolbar with `Ctrl+Shift+M`. Choose
+**Responsive** and enter the requested dimensions, for example 390 × 844.
+Verify `window.innerWidth` in the page context and inspect the layout at that
+width. A scaled screenshot alone cannot establish the CSS width.
+
+Restore the toolbar and DevTools to their previous state. If the browser
+controls cannot provide that view, use the project's existing viewport tests
+or report the unverified width. Keep framing protections intact.
+
 ### Idle reminder
 
 Codex's native hooks run the linked

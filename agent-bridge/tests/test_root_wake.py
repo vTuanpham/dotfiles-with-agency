@@ -1,9 +1,10 @@
 import json
 
 import pytest
+from codex_wake import client
+
 from agent_bridge import core, root_wake, status, watch
 from agent_bridge.acknowledgements import acknowledge
-from codex_wake import client
 
 
 @pytest.fixture
@@ -191,6 +192,16 @@ def test_rejected_native_send_is_visible_and_never_uses_another_delivery(transpo
         delivery.deliver(["owner"], "event")
     assert len(transport[1]) == 2 and all(peer.closed for peer in transport[1])
     assert sum(request["method"] == "mcpServer/tool/call" for request in transport[1][1].requests) == 1
+
+
+def test_missing_history_explanation_reaches_watch_owner(transport):
+    delivery = root_wake.CodexRootWake("root-thread")
+    transport[2]["mcpServer/tool/call"] = {"isError": True, "content": [
+        {"type": "text", "text": "thread/resume: no rollout found"},
+    ]}
+    with pytest.raises(client.MessageRejected, match="first turn.*did not queue a retry"):
+        delivery.deliver(["owner"], "event")
+    assert len(transport[1]) == 2
 
 
 @pytest.mark.parametrize("receipt", ["not-json", '{"threadId":"another-thread"}', "[]"])

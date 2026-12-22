@@ -109,7 +109,10 @@ class Rpc:
         except Exception:
             self.err.close()
             raise
-        self.buf = b""
+        self.init_stream()
+
+    def init_stream(self):
+        self.buf = bytearray()
         self.events = deque()
         self.seq = 0
 
@@ -119,7 +122,8 @@ class Rpc:
 
     def read(self, timeout=None):
         deadline = None if timeout is None else time.monotonic() + timeout
-        while b"\n" not in self.buf:
+        complete = b"\n" in self.buf
+        while not complete:
             remaining = None if deadline is None else max(0, deadline - time.monotonic())
             r, _, _ = select.select([self.p.stdout], [], [], remaining)
             if not r:
@@ -127,8 +131,9 @@ class Rpc:
             data = os.read(self.p.stdout.fileno(), 1 << 20)
             if not data:
                 return {"eof": True}
-            self.buf += data
-            if deadline is not None and time.monotonic() >= deadline and b"\n" not in self.buf:
+            self.buf.extend(data)
+            complete = b"\n" in data
+            if deadline is not None and time.monotonic() >= deadline and not complete:
                 return None
         line, self.buf = self.buf.split(b"\n", 1)
         return json.loads(line)
@@ -140,10 +145,11 @@ class Rpc:
         end = time.monotonic() + 300
         while True:
             remaining = end - time.monotonic()
-            if remaining <= 0:
-                raise TimeoutError(f"timed out: {method}")
-            m = self.read(remaining)
+            m = self.read(remaining) if remaining > 0 else None
             if m is None:
+                if method in ("thread/resume", "thread/turns/list"):
+                    raise TimeoutError(f"timed out: {method}. Check native progress before retrying. "
+                                       "If history stays unavailable, start a new job with a short handoff.")
                 raise TimeoutError(f"timed out: {method}")
             if m.get("eof"):
                 raise RuntimeError(f"Codex app-server disconnected: {method}")
@@ -283,7 +289,7 @@ def run(job, state, path, prompt, resume=False, compact=False):
                     if attempt:
                         raise
                     latest = rpc.call("thread/turns/list", {
-                        "threadId": thread, "limit": 1, "sortDirection": "desc", "itemsView": "full",
+                        "threadId": thread, "limit": 1, "sortDirection": "desc", "itemsView": "notLoaded",
                     }).get("data", [])
                     active = next((t["id"] for t in latest if t.get("status") == "inProgress"), None)
                     if active == turn:
@@ -331,13 +337,16 @@ def run(job, state, path, prompt, resume=False, compact=False):
         rpc.send({"method": "initialized", "params": {}})
         if resume:
             resumed = rpc.call("thread/resume", {
-                "threadId": thread, "developerInstructions": MESSAGING_RULE,
+                "threadId": thread, "developerInstructions": MESSAGING_RULE, "excludeTurns": True,
             })
             thread = resumed.get("thread", {}).get("id", thread)
             record_settings(state, resumed)
+            # Only an interrupted delivery needs history items to verify the client ID.
+            inflight = state.get("inflight")
             turns = rpc.call(
                 "thread/turns/list",
-                {"threadId": thread, "limit": 10, "sortDirection": "desc", "itemsView": "full"},
+                {"threadId": thread, "limit": 10 if inflight else 1, "sortDirection": "desc",
+                 "itemsView": "summary" if inflight else "notLoaded"},
             ).get("data", [])
             known = set()
             turn = None
@@ -348,7 +357,6 @@ def run(job, state, path, prompt, resume=False, compact=False):
                 known.update(
                     item["clientId"] for item in history_turn.get("items", []) if item.get("clientId")
                 )
-            inflight = state.get("inflight")
             if inflight:
                 if inflight["id"] not in known:
                     raise RuntimeError("steer delivery is uncertain; inspect history before retrying")

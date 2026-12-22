@@ -151,6 +151,28 @@ def test_discovery_preserves_incomplete_native_inventory(monkeypatch, schema):
     assert requests[0][1]["tool"] == "list_threads"
 
 
+def test_loaded_codex_tab_needs_saved_history_even_when_named(monkeypatch, tmp_path):
+    rollout = tmp_path / "saved"
+    rollout.touch()
+
+    @contextmanager
+    def connection(home):
+        def call(method, params):
+            if method == "thread/loaded/list":
+                return {"data": ["empty", "saved"]}
+            identifier = params["threadId"]
+            return {"thread": {"id": identifier, "sessionId": identifier, "parentThreadId": None,
+                               "name": "New" if identifier == "empty" else None,
+                               "path": str(tmp_path / identifier), "status": {"type": "idle"}}}
+
+        yield call
+
+    monkeypatch.setattr(messages, "connection", connection)
+    blank, saved = messages.loaded_codex_sessions()["sessions"]
+    assert blank["status"] == "unavailable" and "first turn" in blank["reason"]
+    assert saved["status"] == "idle"
+
+
 @pytest.mark.parametrize("caller", ["claude", "agy", "opencode"])
 def test_foreign_root_lists_live_codex_roots_via_read_only_native_inventory(monkeypatch, tmp_path, caller):
     from agent_bridge import agy_messages, claude_messages, opencode_messages

@@ -52,7 +52,7 @@ from .watch import watch
 
 BACKENDS = {"codex": codex, "agy": agy, "claude": claude, "opencode": opencode}
 SESSION_KEYS = {"codex": "threadId", "claude": "sessionId", "opencode": "sessionId", "agy": "conversationId"}
-ROOT_COMMANDS = {"start", "resume", "steer", "interrupt", "stop"}
+ROOT_COMMANDS = {"start", "resume", "steer", "resolve-steer", "interrupt", "stop"}
 
 
 def watch_seconds(value):
@@ -351,13 +351,22 @@ def guide(*names):
     return "\n\n".join((GUIDES / f"{name}.md").read_text(encoding="utf-8").strip() for name in names)
 
 
+def startup_tail(path, offset):
+    try:
+        with path.open("rb") as stream:
+            stream.seek(max(offset, os.fstat(stream.fileno()).st_size - 2000))
+            return stream.read(2000).decode(errors="replace").strip()
+    except OSError:
+        return ""
+
+
 def main():
     os.environ.setdefault("AGENT_RESOURCES_SLICE", "codex.slice")
     if (
         os.environ.get(WORKER_FLAG)
         and len(sys.argv) > 1
         and not any(flag in sys.argv[1:] for flag in ("-h", "--help"))
-        and sys.argv[1] in {"start", "resume", "steer", "input", "interrupt", "stop", "compact",
+        and sys.argv[1] in {*ROOT_COMMANDS, "input", "compact",
                             "retire", "handoff", "restore", "purge", "sessions", "ack", "group"}
     ):
         print("agent-bridge: delegated workers can't drive agent-bridge jobs", file=sys.stderr)
@@ -464,6 +473,10 @@ def main():
     s.add_argument("--detach", action="store_true", help="run in the background and return the job path")
     s.add_argument("--watch", **WATCH)
     s.add_argument("--group", type=groups.name, help="root-owned completion wake group")
+    recover = sub.add_parser("resolve-steer", help="resolve AGY delivery after checking the transcript")
+    recover.add_argument("job", help="job as <owner>/<name>")
+    recover.add_argument("number", help="exact queued number, including leading zeros")
+    recover.add_argument("decision", choices=("sent", "retry"), help="confirm or leave queued for resume")
     r = sub.add_parser(
         "resume", help="continue the same job/session; queued steers take precedence; --model changes model",
         description=(
@@ -925,6 +938,13 @@ def main():
             runner_fd = lock_runner(job)
         if state_path.exists() and load_state(job).get("retiredAt"):
             raise RuntimeError(f"job is retired; run agent-bridge restore {a.job} first")
+        if a.command == "resolve-steer":
+            with steer_lock(job):
+                agy.resolve_steer(job, load_state(job), a.number, a.decision)
+            os.close(runner_fd)
+            runner_fd = None
+            print(f"steer {a.number}: {a.decision}; worker remains idle")
+            return
         resume = a.command in ("resume", "compact", "steer")
         if resume:
             state = load_state(job)
@@ -1079,6 +1099,8 @@ def main():
         if getattr(a, "detach", False) or watching:
             if a.command != "steer":
                 before = (job / "live.jsonl").stat().st_size if (job / "live.jsonl").exists() else 0
+            runner_log = job / "runner.log"
+            log_offset = runner_log.stat().st_size if runner_log.exists() else 0
             pid = os.fork()
             if pid:
                 os.close(runner_fd)
@@ -1096,7 +1118,9 @@ def main():
                     except ChildProcessError:
                         exited = 0
                     if exited and not (os.WIFEXITED(exit_status) and os.WEXITSTATUS(exit_status) == 0):
-                        raise RuntimeError(f"detached runner exited before startup (status {exit_status})")
+                        code = os.waitstatus_to_exitcode(exit_status)
+                        raise RuntimeError(f"detached runner exited before startup (exit {code})\n"
+                                           f"{startup_tail(runner_log, log_offset)}")
                     if started or exited:
                         # The runner owns the job now. The parent's copy of the owner lock would
                         # otherwise block every steer, ack and watch on this owner while it follows.
@@ -1106,11 +1130,7 @@ def main():
                         print(steer_path or job, flush=True)
                         return follow(job, before, watching)
                     time.sleep(0.1)
-                tail = (
-                    (job / "runner.log").read_text(errors="replace")[-2000:]
-                    if (job / "runner.log").exists()
-                    else ""
-                )
+                tail = startup_tail(runner_log, log_offset)
                 raise RuntimeError(
                     f"detached runner did not start within 10 seconds; runner.log tail:\n{tail}"
                 )

@@ -92,6 +92,12 @@ def listing(json_output=False, owner=None):
                         reason += "; need exceeds live free memory"
                     if reserved + row["need"] > budget:
                         reason += "; declared needs exceed shared budget"
+                    blocked = heavy.read_state(heavy.wait_path(path))
+                    if blocked and paused["reason"] is None:
+                        if not isinstance(blocked, str) or not blocked.isprintable():
+                            raise ValueError("invalid wait diagnostic")
+                        prefix = "" if selected == path else f"{reason}; "
+                        reason = f"{prefix}waiter reported {blocked}"
                 waiting_behind = len(waiting) - position - 1
                 if not json_output:
                     detail = (f" position={position + 1}/{len(waiting)} reason={json.dumps(reason)} "

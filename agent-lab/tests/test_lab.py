@@ -121,7 +121,7 @@ def test_run_preserves_argv_exit_cwd_and_separates_creator_from_latest_actor(sto
         "-c",
         "import os,sys,pathlib; "
         "assert pathlib.Path.cwd().name == 'work'; "
-        "assert os.environ['TMPDIR'] == os.environ['AGENT_LAB_TMP']; "
+        "assert os.path.samefile(os.environ['TMPDIR'], os.environ['AGENT_LAB_TMP']); "
         "pathlib.Path(os.environ['AGENT_LAB_ARTIFACTS'], 'argument').write_text(sys.argv[1]); "
         "sys.exit(17)",
         "literal $(never run) ; & spaces",
@@ -134,6 +134,19 @@ def test_run_preserves_argv_exit_cwd_and_separates_creator_from_latest_actor(sto
     assert saved.last_run.exit_code == 17
     assert saved.last_run.finished_at is not None
     assert (store.directory(record.id) / "artifacts/argument").read_text() == command[-1]
+
+
+def test_long_workspace_supports_multiprocessing_socket(store):
+    record = create(store, "a" * 48)
+    command = [
+        sys.executable, "-c",
+        "from multiprocessing.connection import Listener; import os, pathlib; "
+        "listener = Listener(family='AF_UNIX'); listener.close(); "
+        "p = pathlib.Path(os.environ['TMPDIR']); (p/'alias').write_text(str(p))",
+    ]
+    assert store.run(record.id, command, ACTOR) == 0
+    alias = (store.directory(record.id) / "tmp/alias").read_text()
+    assert not os.path.lexists(alias)
 
 
 def test_launch_failure_recorded_and_retired_run_rejected(store):

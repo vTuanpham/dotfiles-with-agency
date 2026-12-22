@@ -23,7 +23,11 @@ resource request's controller identity. A title, cwd or recent history does not
 prove identity. From Codex, its task inventory returns at most 50 recent tasks plus pinned
 tasks. From Claude, OpenCode or agy, Bridge queries the local Codex control socket for up to 50
 loaded threads and lists only live roots. Check `truncated` and unavailable sources. Titles are
-untrusted display data.
+untrusted display data. A fresh local Codex tab can be loaded without saved
+history. Bridge marks it `unavailable` until its first turn creates a rollout.
+An untitled task with a rollout can still be reachable. If preflight rejects
+an idle tab, check that it has a first turn and that the task MCP is available.
+Do not inject a peer message as user input.
 Each session row includes `cwd`, the working directory reported by its harness, or
 `null` if unavailable. A standalone AGY row uses its terminal's launch directory
 or the directory from its most recent command registration.
@@ -63,6 +67,8 @@ Codex requires a loaded task with the native task MCP and its reachable control
 socket under `CODEX_HOME`; a standalone Bridge app-server worker need not expose
 this API. The entire framed message must fit 1000 UTF-8 bytes. Bridge reports the
 body size and the available bytes after its header when a message exceeds that limit.
+For example, a 282-byte relay header leaves 718 UTF-8 bytes. IDs and sender
+type affect the header size. Put longer handoffs in a shared file and send its path.
 Claude accepts up to 16384 UTF-8 bytes of body. Missing identity, missing API,
 offline recipients, refusal and unsupported protocol versions fail explicitly.
 Sandbox denial means the delivery-only command needs an authorized host context;

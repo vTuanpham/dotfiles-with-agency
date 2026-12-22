@@ -60,6 +60,13 @@ native observations. Missing native data stays unreported rather than guessed.
 - If a blocking wait is necessary, use a timeout of at least 180 seconds, subject to harness limits. Tool yield intervals are separate from command timeouts. Avoid foreground sleeps and short polling. Use Bridge's stop/interrupt/watch controls for its jobs; shared shell matching guidance lives in `~/dotfiles-with-agency/shell/README.md#agent-process-matching`.
 
 ## Steer, resume, peers
+
+After an AGY crash, compare the numbered steer file with user turns near the crash in
+the printed native transcript. Check timestamps and queue order, since text can repeat.
+For example, run `agent-bridge resolve-steer OWNER/JOB 003 sent` to acknowledge confirmed
+delivery or `agent-bridge resolve-steer OWNER/JOB 003 retry` to retain a missed message.
+If the evidence is ambiguous, leave the marker in place. Only the owner can resolve an
+idle job. This command launches nothing. Use `resume OWNER/JOB` to deliver pending work.
 - **Steer**: `agent-bridge steer <owner>/<name> "message"` delivers to the existing runner, or resumes an idle job detached in the same session and sandbox. Delivery during a turn depends on the backend. The runner also checks for late steers before exiting, so a finishing turn cannot strand a follow-up. Add `--watch` to follow it in the same background command. Use `--queue` to queue without starting an idle job, then `resume` once to deliver the batch in order (`--queue` and `--watch` are mutually exclusive). A live runner may still consume queued messages. Retired jobs require `restore` first; watching alone never starts work.
 - **Questions**: list a worker's pending native requests with `agent-bridge input JOB`. Add the request ID and a listed reply option to answer the current turn. Use `steer` for follow-up instructions.
 - **Interrupt and stop**: interrupt ends the current turn; stop ends the runner.

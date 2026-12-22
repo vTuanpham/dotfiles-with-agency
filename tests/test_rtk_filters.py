@@ -15,6 +15,31 @@ CLAUDE_HOOK = Path(__file__).resolve().parents[1] / "claude/.claude/hooks/rtk.py
 
 
 class FilterTests(unittest.TestCase):
+    def test_staging_followed_by_rejected_commit(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            clean = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+            env = {**clean, "HOME": directory, "XDG_CONFIG_HOME": directory,
+                   "XDG_DATA_HOME": directory, "GIT_AUTHOR_NAME": "Test", "GIT_COMMITTER_NAME": "Test",
+                   "EMAIL": "test@example.invalid", "GIT_CONFIG_NOSYSTEM": "1"}
+
+            def run(*args):
+                return subprocess.run(args, cwd=root, env=env, capture_output=True, text=True, timeout=30)
+
+            run("git", "init", "-q").check_returncode()
+            hook = root / ".git/hooks/pre-commit"
+            hook.write_text("#!/bin/sh\necho '11 files changed'\necho 'hook rejected fixture' >&2\nexit 1\n")
+            hook.chmod(0o700)
+            (root / "fixture").touch()
+            staged = run("rtk", "git", "add", "fixture")
+            staged.check_returncode()
+            self.assertIn("staged:", staged.stdout)
+            failed = run("rtk", "git", "commit", "-m", "fixture")
+            self.assertNotEqual(failed.returncode, 0)
+            self.assertIn("FAILED: git commit", failed.stderr)
+            self.assertIn("hook rejected fixture", failed.stderr)
+            self.assertNotEqual(run("git", "rev-parse", "--verify", "HEAD").returncode, 0)
+
     def test_summary_mixed_output_can_be_recovered_without_rerunning(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

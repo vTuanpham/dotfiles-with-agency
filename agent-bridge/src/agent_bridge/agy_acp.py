@@ -45,7 +45,7 @@ class Rpc(CodexRpc):
         except Exception:
             self.err.close()
             raise
-        self.buf, self.events, self.seq = b"", deque(), 0
+        self.init_stream()
 
     def send(self, message):
         super().send({"jsonrpc": "2.0", **message})
@@ -220,8 +220,16 @@ def run(job, state, path, prompt, resume=False, compact=False):
         raise RuntimeError("AGY session ID is missing; refusing to start a new session")
     if not resume:
         agy.build_home(job, state)
-    if state.get("inflight"):
-        raise RuntimeError("AGY steer delivery is uncertain; inspect the native session before retrying")
+    if marker := state.get("inflight"):
+        transcript = agy.transcript_path(job, state["conversationId"]).with_name("transcript_full.jsonl")
+        source = job / "steer" / marker["file"]
+        if not source.exists():
+            source = source.parent / "sent" / source.name
+        raise RuntimeError(
+            f"AGY steer delivery is uncertain. Compare {source} with {transcript}. "
+            f"After checking, run agent-bridge resolve-steer {job.parent.name}/{job.name} "
+            f"{Path(marker['file']).stem} sent if delivered, or use retry if missed. Resume if needed."
+        )
     rpc = Rpc(job, state)
     try:
         runner_started(state, path)

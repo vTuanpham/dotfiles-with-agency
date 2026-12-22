@@ -78,8 +78,15 @@ def loaded_codex_sessions():
                     or (title is not None and not isinstance(title, str))):
                 raise RuntimeError("Invalid Codex loaded-thread metadata")
             if status["type"] in ("active", "idle"):
-                rows.append({"address": target, "title": title, "status": status["type"],
-                             "cwd": session_cwd(row.get("cwd"))})
+                entry = {"address": target, "title": title, "status": status["type"],
+                         "cwd": session_cwd(row.get("cwd"))}
+                # A fresh local tab can already have a rollout path but no file.
+                rollout = row.get("path")
+                if status["type"] == "idle" and (not rollout or (
+                    isinstance(rollout, str) and rollout.startswith("/") and not Path(rollout).is_file()
+                )):
+                    entry.update(status="unavailable", reason="No saved history. Start a first turn.")
+                rows.append(entry)
     return {"version": 1, "sessions": rows, "truncated": cursor is not None or len(identifiers) > 50,
             "unavailable_sources": unavailable}
 

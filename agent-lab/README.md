@@ -38,7 +38,9 @@ ${XDG_STATE_HOME:-~/.local/state}/agent-lab/   private, local, outside Git
 ```
 
 `run` exposes `AGENT_LAB_ID`, `AGENT_LAB_WORKSPACE`, `AGENT_LAB_ARTIFACTS` and
-`AGENT_LAB_TMP`; its child gets `TMPDIR=tmp/`. This changes no global environment.
+`AGENT_LAB_TMP`. The child's `TMPDIR` is a short private alias under `/tmp` for
+the same scratch directory, so multiprocessing socket addresses fit on Linux.
+The alias lasts for the run. Use `AGENT_LAB_TMP` for paths saved across runs.
 It also carries `AGENT_LAB_HOME`, an absolute registry override, so nested tools
 keep the same lab when a harness changes `HOME` or its XDG profile. Independent
 workers can receive that override when intentionally sharing labs; native sandbox

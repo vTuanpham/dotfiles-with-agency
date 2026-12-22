@@ -77,6 +77,10 @@ def test_writable_directories_follow_sandbox_on_launch(monkeypatch, tmp_path, sa
     monkeypatch.setattr(codex, "runner_finished", lambda *_: None)
     codex.run(job, state, path, "prompt", resume=resume)
     assert any(method == ("thread/resume" if resume else "thread/start") for method, _ in rpc.calls)
+    if resume:
+        assert dict(rpc.calls)["thread/resume"]["excludeTurns"] is True
+        page = dict(rpc.calls)["thread/turns/list"]
+        assert (page["limit"], page["itemsView"]) == (1, "notLoaded")
     policy = next(params["sandboxPolicy"] for method, params in rpc.calls if method == "turn/start")
     if sandbox == "workspace-write":
         assert (job / "out").is_dir()
@@ -287,7 +291,7 @@ def test_resume_known_steer_recovery_and_dedup(monkeypatch, tmp_path):
     assert (job / "steer" / "sent" / "001.md").is_file()
     assert (job / "steer" / "sent" / "002.md").is_file()
     assert not any(method in ("turn/start", "turn/steer") for method, _ in rpc.calls)
-    assert "thread/turns/list" in [method for method, _ in rpc.calls]
+    assert dict(rpc.calls)["thread/turns/list"]["itemsView"] == "summary"
     assert not any("archive" in method for method, _ in rpc.calls)
     messages = status.Collector(jobs_root=tmp_path).collect().direct_messages
     assert [item.preview for item in messages] == ["already delivered", "also delivered"]
@@ -366,6 +370,7 @@ def test_rejected_steer_recovers_parent_turn_and_preserves_client_id(monkeypatch
     def call(method, params=None):
         result = original(method, params)
         if method == "thread/turns/list":
+            assert params["itemsView"] == "notLoaded"
             return {"data": [{"id": active, "status": "inProgress"}] if active else []}
         if method in ("turn/steer", "turn/start") and params.get("clientUserMessageId") == "steer-001":
             submissions.append((method, params))

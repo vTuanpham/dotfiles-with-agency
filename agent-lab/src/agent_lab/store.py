@@ -159,11 +159,15 @@ class Store:
                 "AGENT_LAB_WORKSPACE": str(path),
                 "AGENT_LAB_ARTIFACTS": str(path / "artifacts"),
                 "AGENT_LAB_TMP": str(path / "tmp"),
-                "TMPDIR": str(path / "tmp"),
             }
             code = 125
             try:
-                result = subprocess.run(command, cwd=path / "work", env=env, pass_fds=(fd,))
+                # Leave room in Linux sun_path for multiprocessing's pymp-*/listener-*.
+                with tempfile.TemporaryDirectory(prefix="lab-", dir="/tmp") as short:
+                    alias = Path(short) / "tmp"
+                    alias.symlink_to(path / "tmp", target_is_directory=True)
+                    env["TMPDIR"] = str(alias)
+                    result = subprocess.run(command, cwd=path / "work", env=env, pass_fds=(fd,))
                 code = result.returncode if result.returncode >= 0 else 128 - result.returncode
                 return code
             except FileNotFoundError:

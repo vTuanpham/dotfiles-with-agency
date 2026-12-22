@@ -68,6 +68,10 @@ def control_path(path):
     return path.with_suffix(".request.control")
 
 
+def wait_path(path):
+    return path.with_suffix(".request.wait")
+
+
 def agent_path(path):
     # Other versions may read the same live queue and reject unknown request fields.
     return path.with_suffix(".request.agent")
@@ -248,7 +252,7 @@ def entries(folder, own=None, dead=None):
     result = []
     for temporary in folder.glob(".state-*"):
         temporary.unlink()
-    for suffix in ("need", "control", "agent"):
+    for suffix in ("need", "control", "agent", "wait"):
         for metadata in folder.glob(f"*.request.{suffix}"):
             if not metadata.with_suffix("").exists():
                 metadata.unlink()
@@ -272,6 +276,7 @@ def entries(folder, own=None, dead=None):
                     reservation_path(path).unlink(missing_ok=True)
                     control_path(path).unlink(missing_ok=True)
                     agent_path(path).unlink(missing_ok=True)
+                    wait_path(path).unlink(missing_ok=True)
                     continue
             if os.fstat(fd).st_size > 4096:
                 raise ValueError("oversized heavy queue entry")
@@ -406,6 +411,7 @@ def run(command, memory_max=None, mem=None, exclusive=False, agent_id=None):
             write_state(control_path(path), {"group": False, "cancelled": False,
                         "pause_ns": pause_clock(pause_state(folder), time.monotonic_ns())})
         last, reported = None, 0
+        last_blocked = ""
         unfit_since_ns = unfit_pause_ns = None
         if host.groups:
             time.sleep(1)  # first CPU sample needs an interval, not a lifetime-average guess
@@ -460,6 +466,17 @@ def run(command, memory_max=None, mem=None, exclusive=False, agent_id=None):
                                    started_ns=time.monotonic_ns())
                     write_request(fd, request)
                     break
+                # A controller outside this slice cannot reconstruct the waiter's gates.
+                blocked = reason
+                if need > free:
+                    group = next((g.path.name for g in host.shared_groups
+                                  if g.headroom == host.shared_headroom), "host")
+                    blocked = f"{group} free={free / MIB:.0f}MiB after reserve < need={need / MIB:g}MiB"
+                elif reserved + need > budget:
+                    blocked = "declared needs exceed shared budget"
+                if blocked != last_blocked:
+                    write_state(wait_path(path), blocked)
+                    last_blocked = blocked
             occupied = f"{active}/{cap} slots busy" if cap is not None else f"{active} running; hard cap=none"
             message = (f"queue position {position}/{len(waiting)}; {occupied}; need={need / MIB:g}MiB "
                        f"reserved={reserved / MIB:g}MiB budget={budget / MIB:g}MiB "
@@ -510,5 +527,6 @@ def run(command, memory_max=None, mem=None, exclusive=False, agent_id=None):
             reservation_path(path).unlink(missing_ok=True)
             control_path(path).unlink(missing_ok=True)
             agent_path(path).unlink(missing_ok=True)
+            wait_path(path).unlink(missing_ok=True)
     if terminated:
         signal.raise_signal(signal.SIGTERM)

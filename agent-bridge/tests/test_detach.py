@@ -118,9 +118,11 @@ def test_watch_flag_follows_the_detached_job_from_before_launch(monkeypatch, tmp
 def test_detach_handshake_timeout_reports_runner_log(monkeypatch, tmp_path, capsys):
     job = tmp_path / "job"
     args(monkeypatch, job)
-    (job / "runner.log").write_text("backend failed")
+    (job / "runner.log").write_text("previous launch\n")
 
     def stale_runner_pid():
+        with (job / "runner.log").open("a") as stream:
+            stream.write("backend failed")
         state_path = job / "state.json"
         state = json.loads(state_path.read_text())
         state["runnerPid"] = cli.os.getpid()  # an existing process, but not the forked runner
@@ -137,6 +139,7 @@ def test_detach_handshake_timeout_reports_runner_log(monkeypatch, tmp_path, caps
     output = capsys.readouterr().err
     assert "runner.log tail" in output
     assert "backend failed" in output
+    assert "previous launch" not in output
 
 
 def test_detach_handshake_fails_fast_when_child_exits(monkeypatch, tmp_path, capsys):
@@ -180,9 +183,10 @@ def test_detached_prestart_failure_is_logged(monkeypatch, tmp_path):
     assert event["kind"] == "error" and event["message"] == "prestart"
 
 
-def test_worker_cannot_drive_jobs(monkeypatch, capsys):
+@pytest.mark.parametrize("command", ["resume", "resolve-steer"])
+def test_worker_cannot_drive_jobs(monkeypatch, capsys, command):
     monkeypatch.setenv("AGENT_BRIDGE_WORKER", "1")
-    monkeypatch.setattr(sys, "argv", ["agent-bridge", "resume", "owner/job"])
+    monkeypatch.setattr(sys, "argv", ["agent-bridge", command, "owner/job"])
     with pytest.raises(SystemExit) as error:
         cli.main()
     assert error.value.code == 2

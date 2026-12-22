@@ -89,6 +89,7 @@ class Group:
     nr_throttled: int | None
     cpu_fraction: float | None
     throttled: bool
+    reclaimable: int = 0
 
     @property
     def headroom(self) -> int | None:
@@ -96,7 +97,7 @@ class Group:
             return None
         if self.current is None:
             raise ValueError("finite cgroup limit requires a current memory reading")
-        return max(0, self.maximum - self.current)
+        return max(0, self.maximum - self.current + min(self.current, self.reclaimable))
 
 
 @dataclass(frozen=True)
@@ -155,10 +156,16 @@ def pressure(previous: Pressure | None = None) -> Pressure:
     groups = []
     for path in cgroup_paths():
         current = maximum = oom = cpus = None
+        reclaimable = 0
         if (path / "memory.max").exists():
             maximum = (None if (path / "memory.max").read_text().strip() == "max"
                        else number(path / "memory.max"))
             current = number(path / "memory.current")
+            if maximum is not None and (path / "memory.stat").exists():
+                stat = counters(path / "memory.stat")
+                # Discount only cold file pages, conservatively charging all pending writes.
+                if {"inactive_file", "file_dirty", "file_writeback"} <= stat.keys():
+                    reclaimable = max(0, stat["inactive_file"] - stat["file_dirty"] - stat["file_writeback"])
             oom = counters(path / "memory.events")["oom_kill"]
         if (path / "cpu.max").exists():
             quota, period = (path / "cpu.max").read_text().split()
@@ -177,7 +184,8 @@ def pressure(previous: Pressure | None = None) -> Pressure:
             throttled = (old.nr_throttled is not None
                          and cpu.get("nr_throttled", 0) > old.nr_throttled)
         groups.append(Group(path, current, maximum, oom, cpus, cpu["usage_usec"],
-                            cpu.get("throttled_usec"), cpu.get("nr_throttled"), fraction, throttled))
+                            cpu.get("throttled_usec"), cpu.get("nr_throttled"), fraction, throttled,
+                            reclaimable))
     return Pressure(total, available, load, at, tuple(groups))
 
 

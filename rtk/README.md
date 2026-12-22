@@ -97,9 +97,12 @@ commands. With recovery disabled or unavailable, it shows the original output.
 `test` shows the original failure when it cannot identify the test runner
 (for example, with `/usr/bin/time -v`) or cannot store recovery output.
 
-Apply it with `patch -p1 < /path/to/dotfiles-with-agency/rtk/patches/summary-results.patch`
-in a clean RTK v1.1.0 checkout, then apply `command-boundaries.patch` and
-`output-recovery.patch` the same way.
+[git-commit.patch](patches/git-commit.patch) labels the file summary from
+`git add` as staged and prints the exit code before a rejected commit's diagnostics.
+
+Apply `patch -p1 < /path/to/dotfiles-with-agency/rtk/patches/summary-results.patch`
+in a clean RTK v1.1.0 checkout, then apply `command-boundaries.patch`,
+`output-recovery.patch` and `git-commit.patch` the same way.
 Build its normal release with Rust 1.91 or later:
 `cargo build --locked --release --bin rtk -j 2`, through host resource admission.
 Validate with the built binary first on PATH using this repository's filter

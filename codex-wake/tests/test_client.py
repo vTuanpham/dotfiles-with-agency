@@ -2,6 +2,7 @@ import json
 from pathlib import Path
 
 import pytest
+
 from codex_wake import client
 
 
@@ -162,6 +163,14 @@ def test_rejection_reports_native_reason_and_checks_only_the_recipient(transport
     requests = transport[1][0].requests
     assert [request["method"] for request in requests[-2:]] == ["mcpServer/tool/call", "thread/read"]
     assert requests[-1]["params"] == {"threadId": "target-thread", "includeTurns": False}
+
+
+def test_rejected_preflight_explains_fresh_tabs_without_sending(transport):
+    transport[2]["_frames"] = [{"id": 1, "result": {}}, {"id": 2, "error": {"code": -32600}}]
+    with pytest.raises(RuntimeError, match="-32600.*first turn"):
+        client.Wake("target-thread").check()
+    methods = [r["method"] for r in transport[1][0].requests]
+    assert methods == ["initialize", "initialized", "mcpServerStatus/list"]
 
 
 def test_unavailable_capability_does_not_send(transport):

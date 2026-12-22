@@ -20,6 +20,49 @@ def job(tmp_path, monkeypatch):
     return job
 
 
+@pytest.mark.parametrize("decision", ["retry", "sent"])
+def test_resolve_uncertain_agy_steer(job, monkeypatch, capfd, decision):
+    from agent_bridge import agy_acp
+
+    queued = core.make_steer(job, "original")
+    marker = {"id": "steer-001", "file": queued.name}
+    core.save(job / "state.json", {"backend": "agy", "conversationId": "original", "inflight": marker})
+    (job / "runner.log").write_text("stale error\n")
+    monkeypatch.setattr(cli.BACKENDS["agy"], "run", agy_acp.run)
+    with pytest.raises(SystemExit):
+        steer("second")
+    error = capfd.readouterr().err
+    assert "exit 1" in error and "stale error" not in error
+    assert "resolve-steer owner/job 001" in error and "transcript_full.jsonl" in error
+    argv = ["agent-bridge", "resolve-steer", "owner/job", "002", decision]
+    monkeypatch.setattr(sys, "argv", argv)
+    with pytest.raises(SystemExit):
+        cli.main()
+    assert core.load_state(job)["inflight"] == marker
+    argv[3] = "001"
+    cli.main()
+    assert core.load_state(job)["inflight"] is None
+    assert queued.exists() == (decision == "retry")
+    assert (job / "steer/sent/001.md").exists() == (decision == "sent")
+    assert (job / "steer/002.md").read_text() == "second\n"
+
+
+def test_agy_crash_after_move_only_allows_confirmation(job, monkeypatch):
+    queued = core.make_steer(job, "original")
+    marker = {"id": "steer-001", "file": queued.name}
+    core.save(job / "state.json", {"backend": "agy", "conversationId": "original", "inflight": marker})
+    (job / "steer/sent").mkdir()
+    queued.rename(job / "steer/sent/001.md")
+    argv = ["agent-bridge", "resolve-steer", "owner/job", "001", "retry"]
+    monkeypatch.setattr(sys, "argv", argv)
+    with pytest.raises(SystemExit):
+        cli.main()
+    assert core.load_state(job)["inflight"] == marker
+    argv[-1] = "sent"
+    cli.main()
+    assert core.load_state(job)["inflight"] is None and not queued.exists()
+
+
 def steer(text="follow up", *flags):
     argv = sys.argv
     sys.argv = ["agent-bridge", "steer", "owner/job", text, *flags]

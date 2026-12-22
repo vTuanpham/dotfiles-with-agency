@@ -75,8 +75,9 @@ per-command measurements.
 Queued rows also show position, the current admission reason, reserved/budget/free
 memory and `waiting_behind` (later queued requests, including ones that may backfill).
 Reasons identify an earlier selected or blocking request by ID. These are fresh
-snapshots using the caller's limits/environment; inspect from the owning session
-when its policy differs. A finite CPU quota needs a one-second usage sample,
+snapshots using the caller's limits and environment. A blocked waiter reports
+its own pressure or memory gate in the reason, including the limiting slice
+and usable memory when the caller sees a different budget. A finite CPU quota needs a one-second usage sample,
 outside the queue lock. Unavailable host readings leave requests visible with an
 explicit diagnostic, rather than reporting readiness.
 An id identifies one request, not the worker job. `cancel` also accepts an exact
@@ -157,11 +158,13 @@ outside that slice also reads its standard user-manager path when present.
 `AGENT_RESOURCES_SLICE` defaults to `agent.slice`; Bridge selects its existing
 `codex.slice` explicitly for its workers.
 Live shared headroom is the minimum of host `MemAvailable` and
-`memory.max - memory.current` for the shared slice and its finite ancestors, minus
+`memory.max - memory.current` plus clean inactive file cache for each finite
+ancestor and the shared slice, minus
 the safety floor. The caller's smaller job scope does not reduce this shared
 headroom; that scope still enforces its cap on the command. Without a shared
-slice, inherited cgroups and host readings determine the headroom. Reclaimable
-cgroup cache is deliberately not counted as slack.
+slice, inherited cgroups and host readings determine the headroom. The cache
+estimate subtracts dirty and writeback bytes from `memory.stat`'s `inactive_file`,
+floors at zero and never exceeds current usage. Missing stats give no credit.
 Missing controllers are labelled unavailable; malformed or unreadable discovered
 budgets stop admission. With no cgroup v2 membership, admission uses host readings.
 

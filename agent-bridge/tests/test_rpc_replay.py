@@ -1,7 +1,6 @@
 import io
 import json
 import os
-from collections import deque
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -17,7 +16,7 @@ def transport(payload):
     os.close(writer)
     rpc = Rpc.__new__(Rpc)
     rpc.p = SimpleNamespace(stdin=io.BytesIO(), stdout=os.fdopen(reader, "rb", buffering=0))
-    rpc.buf, rpc.events, rpc.seq = b"", deque(), 0
+    rpc.init_stream()
     return rpc
 
 
@@ -69,15 +68,30 @@ def test_server_rejection_retains_its_error_code():
         rpc.p.stdout.close()
 
 
-def test_unrelated_notifications_cannot_extend_the_rpc_deadline(monkeypatch):
+@pytest.mark.parametrize("method, message", [
+    ("turn/steer", "timed out: turn/steer"), ("thread/resume", "short handoff"),
+    ("thread/turns/list", "short handoff"),
+])
+def test_unrelated_notifications_cannot_extend_the_rpc_deadline(monkeypatch, method, message):
     rpc = transport(b'{"method":"item/started","params":{}}\n')
     times = iter([0, 0, 0, 0, 0, 301])
     monkeypatch.setattr(codex, "time", SimpleNamespace(monotonic=lambda: next(times)))
     try:
-        with pytest.raises(TimeoutError, match="timed out: turn/steer"):
-            rpc.call("turn/steer")
+        with pytest.raises(TimeoutError, match=message):
+            rpc.call(method)
         assert len(rpc.events) == 1
         assert len(rpc.p.stdin.getvalue().splitlines()) == 1
+    finally:
+        rpc.p.stdout.close()
+
+
+def test_large_frame_split_across_reads_preserves_next_event(monkeypatch):
+    rpc = transport(b"")
+    chunks = iter([b'{"image":"', *([b"A" * 8192] * 256), b'"}\n{"next":true}\n'])
+    monkeypatch.setattr(codex.os, "read", lambda *_: next(chunks))
+    try:
+        assert len(rpc.read(timeout=10)["image"]) == 2**21
+        assert rpc.read(timeout=0) == {"next": True}
     finally:
         rpc.p.stdout.close()
 

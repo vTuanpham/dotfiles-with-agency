@@ -10,6 +10,7 @@ from agent_accounts import agy_auth
 
 from .core import (
     atomic_save,
+    confirm_steer,
     link,
     log,
     save,
@@ -171,6 +172,27 @@ def sync_auth(job, state):
         return False
     state["agyAuthDigest"] = agy_auth.digest(token)
     return True
+
+
+def resolve_steer(job, state, number, decision):
+    marker = {"id": f"steer-{number}", "file": f"{number}.md"}
+    if (state["backend"] != "agy" or not state.get("conversationId") or not number.isdecimal()
+            or state.get("inflight") != marker):
+        raise ValueError("no matching uncertain AGY steer")
+    queued = job / "steer" / marker["file"]
+    sent = queued.parent / "sent" / queued.name
+    if (any(p.is_symlink() for p in (queued.parent, queued, sent.parent, sent))
+            or queued.exists() == sent.exists() or not (queued.is_file() or sent.is_file())):
+        raise ValueError("expected exactly one matching steer file")
+    if decision == "sent":
+        confirm_steer(job, state)
+        queued.with_suffix(".queue").unlink(missing_ok=True)
+    elif decision == "retry" and queued.is_file():
+        state["inflight"] = None
+        save(job / "state.json", state)
+    else:
+        raise ValueError("only a queued steer can be retried")
+    log(job, "steer_resolved", file=queued.name, decision=decision)
 
 
 def run(job, state, path, prompt, resume=False, compact=False):

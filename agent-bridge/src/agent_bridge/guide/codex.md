@@ -10,6 +10,10 @@ inventory can be wider than a native subagent tool's selectable models.
 Read `model-guide read subscriptions` only when the choice depends on a plan or allowance. Check the live account with `codex-auth list`; use `model-guide read models` for generic model/effort advice.
 
 ## Specifics
+- Resume reads the latest turn's status without loading its images. Recovery of
+  an uncertain steer still checks recent items for its delivery ID. If history
+  repeatedly times out, check for unfinished work before starting a fresh job
+  with a short handoff. Compaction also requires a successful resume.
 - Steers land inside the active turn.
 - Native subagent notifications do not replace the manager's turn, context usage
   or peer messages. A rejected steer refreshes the manager's active turn and retries

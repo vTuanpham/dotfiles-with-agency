@@ -1,8 +1,9 @@
+import json
 import os
 import sys
 
 import pytest
-from agent_resources import heavy, resources
+from agent_resources import control, heavy, resources
 
 from agent_bridge import cli, core, status, status_render, watch
 
@@ -57,6 +58,17 @@ def test_tighter_host_slice_and_job_headroom(budgets):
     assert resources.pressure().shared_headroom == 1000 * 1024
 
 
+def test_slice_credits_only_clean_inactive_cache(budgets):
+    _, job = budgets
+    stat = job.parent / "memory.stat"
+    stat.write_text("inactive_file 4096\nactive_file 9000\n")
+    assert resources.pressure().shared_headroom == 3168 * resources.MIB
+    stat.write_text("inactive_file 4096\nactive_file 9000\nfile_dirty 1024\nfile_writeback 512\n")
+    assert resources.pressure().shared_headroom == 3168 * resources.MIB + 2560
+    stat.write_text("inactive_file 10\nfile_dirty 1024\nfile_writeback 512\n")
+    assert resources.pressure().shared_headroom == 3168 * resources.MIB
+
+
 @pytest.mark.parametrize("kind", ["memory", "cpu", "throttled"])
 def test_admission_waits_for_cgroup_budget(budgets, monkeypatch, capsys, kind):
     _, job = budgets
@@ -74,6 +86,15 @@ def test_admission_waits_for_cgroup_budget(budgets, monkeypatch, capsys, kind):
         if kind == "throttled":
             (job.parent / "cpu.stat").write_text("usage_usec 1\nnr_throttled 1\n")
         if len(sleeps) == 2:
+            if kind == "memory":
+                host = resources.Pressure(10**10, 8 * 10**9, 0, 0, ())
+                with monkeypatch.context() as outside:
+                    outside.setattr(heavy, "pressure", lambda: host)
+                    control.listing(json_output=True)
+                    captured = capsys.readouterr()
+                    assert "headroom" in captured.err
+                    reason = json.loads(captured.out)["requests"][0]["reason"]
+                    assert "codex.slice free=0MiB" in reason and "eligible" not in reason
             (job.parent / "memory.current").write_text(str(4000 * resources.MIB))
 
     class Executed(Exception):
@@ -88,7 +109,8 @@ def test_admission_waits_for_cgroup_budget(budgets, monkeypatch, capsys, kind):
     monkeypatch.setattr(heavy.os, "execvpe", execute)
     with pytest.raises(Executed):
         heavy.run(["unused"])
-    assert ("headroom" if kind == "memory" else "CPU busy/throttled") in capsys.readouterr().err
+    if kind != "memory":
+        assert "CPU busy/throttled" in capsys.readouterr().err
 
 
 def test_unenforceable_smaller_cap_is_refused_without_leaving_inherited_scope(budgets, monkeypatch):

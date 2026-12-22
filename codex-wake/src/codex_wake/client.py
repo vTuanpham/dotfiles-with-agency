@@ -51,6 +51,8 @@ def connection(home):
                 error = response["error"]
                 code = error.get("code") if isinstance(error, dict) else None
                 suffix = f" (RPC code {code})" if type(code) is int else ""
+                if code == -32600 and method == "mcpServerStatus/list":
+                    suffix += ". Check the task MCP and saved history. A fresh tab needs a first turn."
                 raise RuntimeError(f"Codex wake delivery rejected {method}{suffix}")
             result = response.get("result")
             if not isinstance(result, dict):
@@ -112,6 +114,8 @@ def _rejection(call, target, text):
     # Keep the native explanation on one line without replaying the MCP payload.
     reason = " ".join("".join(char if char.isprintable() else " " for char in (text or "")[:1000]).split())
     detail = f" ({reason[:300]})" if reason else ""
+    if "no rollout found" in reason.lower():
+        detail += " A fresh tab needs a first turn to save history."
     return MessageRejected(
         f"Codex rejected the native message{detail}. Recipient status: {status}. "
         "This send did not queue a retry. Check the recipient before trying again."

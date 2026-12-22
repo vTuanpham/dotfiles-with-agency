@@ -1,0 +1,13 @@
+diff --git a/src/cmds/git/git_cmd.rs b/src/cmds/git/git_cmd.rs
+index 988c476..6445a27 100644
+--- a/src/cmds/git/git_cmd.rs
++++ b/src/cmds/git/git_cmd.rs
+@@ -2612,3 +2612,3 @@ fn run_add(args: &[String], verbose: u8, global_args: &[String]) -> Result<i32>
+             } else {
+-                format!("ok {}", short)
++                format!("staged: {}", short)
+             }
+@@ -2699,2 +2699,3 @@ fn run_commit(args: &[String], verbose: u8, global_args: &[String]) -> Result<i3
+         CommitOutcome::Failed(code) => {
++            eprintln!("FAILED: git commit (exit {code})");
+             if !stderr.trim().is_empty() {
