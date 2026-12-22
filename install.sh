@@ -141,6 +141,8 @@ LINKS=(
   "systemd/.config/systemd/user/agent-models-reference.timer .config/systemd/user/agent-models-reference.timer"
   "systemd/.config/systemd/user/agent-lab-gc.service .config/systemd/user/agent-lab-gc.service"
   "systemd/.config/systemd/user/agent-lab-gc.timer .config/systemd/user/agent-lab-gc.timer"
+  "systemd/.config/systemd/user/agent-bridge-gc.service .config/systemd/user/agent-bridge-gc.service"
+  "systemd/.config/systemd/user/agent-bridge-gc.timer .config/systemd/user/agent-bridge-gc.timer"
   "systemd/.config/environment.d/999-local-bin.conf .config/environment.d/999-local-bin.conf"
 )
 PSTACK_SKILLS=(correct benchmark-checklist create-verification-skill maintain-verification-skill how why blast-radius arena unslop)
@@ -217,7 +219,7 @@ step_systemd() {
   if ! have systemctl; then say "  no systemctl here"; return 0; fi
   act systemctl --user daemon-reload
   local timer
-  for timer in agent-models-reference.timer agent-lab-gc.timer; do
+  for timer in agent-models-reference.timer agent-lab-gc.timer agent-bridge-gc.timer; do
     if systemctl --user is-enabled "$timer" >/dev/null 2>&1; then
       say "  $timer enabled"
     else

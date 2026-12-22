@@ -1055,6 +1055,13 @@
           "type": "integer",
           "minimum": 0
         },
+        "queued_steers": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "last_outcome": {
+          "enum": ["finished", "failed", "stopped", "interrupted", "unconfirmed", null]
+        },
         "group": {
           "anyOf": [
             {

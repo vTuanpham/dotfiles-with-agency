@@ -1,0 +1,8 @@
+[Unit]
+Description=Archive completed Bridge jobs and remove expired worker sessions
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/agent-bridge gc --apply
+UMask=0077
+Nice=10

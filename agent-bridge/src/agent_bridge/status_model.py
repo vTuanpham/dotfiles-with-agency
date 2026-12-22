@@ -188,6 +188,8 @@ class Job:
     log_identity: str
     acknowledged_through: int
     completed_through: int
+    queued_steers: int = 0
+    last_outcome: str | None = None
     group: str | None = None
     waiting: DeclaredWait | None = None
     in_flight: InFlight | None = None
@@ -290,7 +292,7 @@ class Snapshot:
     direct_messages: tuple[DirectMessage, ...]
     dependencies: tuple[Dependency, ...]
     errors: tuple[str, ...]
-    schema_minor: int = 7
+    schema_minor: int = 8
     unavailable_jobs: tuple[str, ...] = ()
     groups: tuple[WakeGroup, ...] = ()
     group_events: tuple[GroupNotice, ...] = ()

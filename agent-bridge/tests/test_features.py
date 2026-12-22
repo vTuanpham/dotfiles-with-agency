@@ -78,7 +78,7 @@ def test_agy_quota_error_does_not_switch_or_resume(monkeypatch, tmp_path):
 def test_worker_env_and_peer_discovery_rule():
     current = Path("/jobs/owner/one")
     assert worker_env(current)["AGENT_BRIDGE_JOB"] == "owner/one"
-    assert "agent-bridge peers lists your sibling workers" in MESSAGING_RULE
+    assert "agent-bridge peers shows sibling activity" in MESSAGING_RULE
 
 
 def test_worker_peers_are_limited_to_current_owner(monkeypatch, tmp_path, capsys):
@@ -100,7 +100,7 @@ def test_worker_peers_are_limited_to_current_owner(monkeypatch, tmp_path, capsys
     monkeypatch.setattr("agent_bridge.status.running", lambda _: False)
     cli.main()
     output = capsys.readouterr().out
-    assert "sibling\tagy\tm\tsibling\tidle" in output
+    assert "sibling  ○ idle  agy  m  sibling" in output
     assert "hidden" not in output
 
 

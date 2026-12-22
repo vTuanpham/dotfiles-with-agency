@@ -8,6 +8,7 @@ from datetime import datetime, timedelta, timezone
 
 from . import status
 from .core import append, command_env, human, load_state, lock_runner, save, stamp, tree_size
+from .status_inputs import dirty_worktree
 
 
 def purge_due(state, now=None):
@@ -23,14 +24,18 @@ def purge_due(state, now=None):
     return after <= (now or datetime.now(timezone.utc))
 
 
+def clean_worktree(job):
+    wt = job / "out/wt"
+    if (job / "out").is_symlink() or wt.is_symlink() or not (wt / ".git").exists():
+        return None
+    if dirty_worktree(wt):
+        raise RuntimeError("worktree is dirty or unreadable; refusing to purge")
+    return wt
+
+
 def _purge(job):
     freed = tree_size(job)
-    wt = job / "out/wt"
-    if not (job / "out").is_symlink() and not wt.is_symlink() and (wt / ".git").exists():
-        status = subprocess.run(["git", "-C", str(wt), "status", "--porcelain"],
-                                env=command_env(), capture_output=True)
-        if status.returncode or status.stdout:
-            raise RuntimeError("worktree is dirty or unreadable; refusing to purge")
+    if wt := clean_worktree(job):
         removed = subprocess.run(["git", "-C", str(wt), "worktree", "remove", str(wt)],
                                  env=command_env(), capture_output=True)
         if removed.returncode:
@@ -50,7 +55,8 @@ def retire(job, archive, read_report, keep_days=14, purge=False):
         if not state.get("retiredAt"):
             retired = stamp()
             try:
-                after = (datetime.fromisoformat(retired) + timedelta(days=keep_days)).isoformat()
+                delay = timedelta(days=0 if purge else keep_days)
+                after = (datetime.fromisoformat(retired) + delay).isoformat()
             except OverflowError:
                 raise RuntimeError("--keep-days is too large") from None
             archive.parent.mkdir(parents=True, exist_ok=True)

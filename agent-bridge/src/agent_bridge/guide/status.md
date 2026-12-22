@@ -19,6 +19,8 @@ and in-flight tools; `schema_minor: 3` adds bounded direct-message previews. Old
 completion as `compaction_turn_completed`, separate from completed worker work.
 `schema_minor: 7` adds `jobs[].effort_levels` in the order reported by the
 worker session. It is null when the session supplies no usable scale.
+`schema_minor: 8` adds `jobs[].queued_steers` and `jobs[].last_outcome`.
+A held runner lock also signals activity when the PID is hidden inside a sandbox.
 Readers ignore unknown fields at every level and reject unsupported
 `schema_version` values. Incompatible changes require another version. Unknown
 readings are `null`, not guessed zeroes. `errors` identifies unavailable/rejected
@@ -115,7 +117,8 @@ prefixes and AWS access-key ID shapes omit the whole preview. Whitespace is
 collapsed. Null previews render an omitted marker. This heuristic is not
 exhaustive; unknown credential formats may pass. Scrubbing is not permission to send secrets:
 full existing messages remain in local logs and status event text. Do not publish
-snapshots. `peers` keeps its sibling table and groups `a → b: preview` lines,
+snapshots. `peers` shows each sibling's activity, queue and last event age.
+It suggests asking root for a resume when an idle peer has mail and groups `a → b: preview` lines,
 newest last per direction. Watch prints deliveries as information. Delivery
 records and peer-directed envelopes never wake root, including `--include-info`.
 Unknown-peer failures and explicit root messages retain their wake behavior.

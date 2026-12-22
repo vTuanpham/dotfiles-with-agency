@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from agent_bridge import cli, core, retirement, watch
+from agent_bridge import acknowledgements, cleanup, cli, core, retirement, watch
 
 
 @pytest.fixture
@@ -31,6 +31,111 @@ def job_at(jobs, name="owner/job", **fields):
 def command(monkeypatch, *args):
     monkeypatch.setattr(sys, "argv", ["agent-bridge", *args])
     cli.main()
+
+
+@pytest.fixture
+def completed(world, monkeypatch):
+    class Later(datetime):
+        @classmethod
+        def now(cls, tz):
+            return datetime.now(tz) + timedelta(days=15)
+
+    monkeypatch.setattr(cleanup, "datetime", Later)
+    monkeypatch.setattr(cleanup, "live_roots", lambda backend: set())
+    job = job_at(world)
+    core.log(job, "turn_completed", status="completed")
+    core.log(job, "root_prompt", recorded_at=core.stamp())
+    acknowledgements.acknowledge(job, (job / "live.jsonl").stat().st_size)
+    return job
+
+
+def test_gc_expires_stranded_peer_mail_without_rebinding_or_extra_retention(completed, monkeypatch, capsys):
+    job = completed
+    root = job.parent / "root.json"
+    core.save(root, {"backend": "claude", "session_id": "original", "at": core.stamp()})
+    original = root.read_bytes()
+    sender = job_at(job.parent.parent, "owner/sender")
+    core.route_to_peers(sender, "TO job: old review")
+    command(monkeypatch, "gc")
+    assert "would purge owner/job" in capsys.readouterr().out
+    assert job.exists() and not cli.ARCHIVE.exists()
+    command(monkeypatch, "gc", "--apply")
+    assert not job.exists() and sender.exists() and root.read_bytes() == original
+    assert retirement.archived_result(cli.ARCHIVE, "owner/job") == "original report"
+    command(monkeypatch, "gc", "--apply")
+    assert "0 jobs purged" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("reason", [
+    "fresh", "recent-sibling", "live-root", "unread", "failed", "question", "inflight", "root",
+    "fresh-peer", "dirty", "symlink", "broken-log", "unconfirmed", "locked-sibling", "new-prompt",
+])
+def test_gc_protects_work(completed, monkeypatch, reason):
+    job = completed
+    fd = None
+    if reason == "fresh":
+        monkeypatch.setattr(cleanup, "datetime", datetime)
+    elif reason == "recent-sibling":
+        sibling = job_at(job.parent.parent, "owner/other")
+        os.utime(sibling / "state.json", (cleanup.datetime.now(timezone.utc).timestamp(),) * 2)
+    elif reason == "live-root":
+        core.save(job.parent / "root.json", {"backend": "agy", "session_id": "open"})
+        monkeypatch.setattr(cleanup, "live_roots", lambda backend: {backend + ":open"})
+    elif reason == "unread":
+        (job.parent / "ack.json").unlink()
+    elif reason == "new-prompt":
+        core.log(job, "prompt_accepted")
+    elif reason in ("failed", "question"):
+        if reason == "question":
+            core.log(job, "message", text="URGENT: Need input")
+        core.log(job, "turn_completed", status="failed" if reason == "failed" else "completed")
+        acknowledgements.displayed(job, (job / "live.jsonl").stat().st_size)
+        acknowledgements.acknowledge(job)
+    elif reason == "inflight":
+        core.save(job / "state.json", {**core.load_state(job), "inflight": ["001.md"]})
+    elif reason in ("root", "fresh-peer", "unconfirmed"):
+        path = core.make_steer(job, "[from other] help")
+        if reason == "root":
+            core.log(job, "root_steer", file=path.name)
+        elif reason == "fresh-peer":
+            os.utime(path, (cleanup.datetime.now(timezone.utc).timestamp(),) * 2)
+        else:
+            path.with_suffix(".queue").touch()
+    elif reason == "dirty":
+        wt = job / "out/wt"
+        wt.mkdir(parents=True)
+        (wt / ".git").write_text("gitdir: missing")
+    elif reason == "symlink":
+        (job / "out").symlink_to(job.parent)
+    elif reason == "broken-log":
+        with (job / "live.jsonl").open("a") as stream:
+            stream.write("partial")
+    elif reason == "locked-sibling":
+        fd = core.lock_runner(job_at(job.parent.parent, "owner/other"))
+    try:
+        command(monkeypatch, "gc", "--apply")
+        assert job.exists() and not cli.ARCHIVE.exists()
+    finally:
+        if fd is not None:
+            os.close(fd)
+
+
+def test_gc_respects_manual_dates_archive_and_worker_boundary(completed, monkeypatch):
+    job = completed
+    other = job_at(job.parent.parent, "owner/later")
+    retirement.retire(other, cli.ARCHIVE, cli.result_text, keep_days=30)
+    retirement.retire(job, cli.ARCHIVE, cli.result_text)
+    with monkeypatch.context() as worker:
+        worker.setenv(core.WORKER_FLAG, "1")
+        with pytest.raises(SystemExit):
+            command(worker, "gc", "--apply")
+    archive = cli.ARCHIVE.read_bytes()
+    cli.ARCHIVE.unlink()
+    command(monkeypatch, "gc", "--apply")
+    assert job.exists()
+    cli.ARCHIVE.write_bytes(archive)
+    command(monkeypatch, "gc", "--apply")
+    assert not job.exists() and other.exists()
 
 
 @pytest.mark.parametrize("backend,key", [

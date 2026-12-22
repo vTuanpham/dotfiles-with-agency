@@ -13,11 +13,13 @@ tracker's own CLI.
 | `.config/systemd/user/agent-models-reference.service` | Runs `stale --live`, then `refresh --poll`; changed sources generate a pending proposal. Optional private `~/.config/agent-models/environment` supplies the AA API key; never auto-applies |
 | `.config/systemd/user/agent-lab-gc.timer` | Weekly cleanup of expired, explicitly retired experiments |
 | `.config/systemd/user/agent-lab-gc.service` | Runs `agent-lab gc --apply`; active/kept/leased labs are protected |
+| `.config/systemd/user/agent-bridge-gc.timer` | Daily cleanup of inactive Bridge workers |
+| `.config/systemd/user/agent-bridge-gc.service` | Runs `agent-bridge gc --apply` to archive reports and permanently remove eligible job directories |
 | `.config/systemd/user/codex-reset-tracker.service` | Reference copy of the unit that the tracker writes with `service install` |
 
-Copying files alone enables nothing. `./install.sh --apply systemd` enables the
-reference and lab-cleanup timers. The [agent-lab CLI](../agent-lab/README.md#retirement-and-cleanup)
-owns retirement and deletion checks; the timer adds no age-based cleanup of active work.
+Run `./install.sh --apply links systemd` to link the units and enable the timers.
+[Agent Lab](../agent-lab/README.md#retirement-and-cleanup) and
+[Bridge](../agent-bridge/README.md) each enforce their own deletion checks.
 
 ## Startup and timers
 
@@ -29,6 +31,7 @@ running; the Windows tracker task can wake it.
 | WSL `systemd --user` | `codex-reset-tracker.service` | The tracker is its own repo, [vTuanpham/codex-reset-tracker](https://github.com/vTuanpham/codex-reset-tracker); the unit here is a copy of what `service install` writes |
 | WSL `systemd --user` | `agent-models-reference.timer` | Daily drift check and light conditional poll; changed sources only, pending review required |
 | WSL `systemd --user` | `agent-lab-gc.timer` | Weekly `agent-lab gc --apply`, using each retired lab's grace period |
+| WSL `systemd --user` | `agent-bridge-gc.timer` | Daily `agent-bridge gc --apply`, within 15 minutes of midnight or after a missed run |
 | WSL `systemd` | `tailscaled`, plus the `tailscale serve` TCP forwards for the baton phone path | The forwards persist in Tailscale's own state |
 | User crontab | hourly Codex model-catalog refresh | Documented in `codex/.codex/model-catalogs/README.md`; check with `crontab -l` |
 | Windows Task Scheduler | `CodexResetTracker`: wakes WSL and starts the tracker at logon, unlock and wake | Created by the tracker's `windows-startup install --force`; runs `wsl.exe` through `conhost.exe --headless` so no console opens |

@@ -1,4 +1,5 @@
 import json
+import os
 import sqlite3
 import sys
 import threading
@@ -285,6 +286,15 @@ def test_peer_round_trip_graph_previews_counts_and_never_wakes(world, monkeypatc
     ]
     assert graph.recent_messages[1].size == len("ready → review".encode())
     assert len(list((b / "steer").glob("*.md"))) == 2
+    rows = list(status_render.peers(snapshot, "owner/a"))
+    assert "a (you)" in rows[0] and "2 queued" in rows[1]
+    assert "URGENT: Please resume owner/b" in rows[2]
+    fd = core.lock_runner(b)
+    try:
+        live = list(status_render.peers(collector.collect(), "owner/a"))
+        assert "● working" in live[1] and "Please resume" not in "".join(live)
+    finally:
+        os.close(fd)
     assert not snapshot.wake_events
     assert all(not urgent(raw, True) for _, raw in event_lines(a))
     sleeps = []
@@ -649,7 +659,7 @@ def test_renderer_parity_and_ack_semantics(world):
     collector = status.Collector()
     snapshot = collector.collect(storage=True)
     j = snapshot.jobs[0]
-    assert list(status_render.peers(snapshot)) == ["a\tcodex\tgpt-6-sol\tCheck status\tidle"]
+    assert list(status_render.peers(snapshot)) == ["a  ✓ finished · 0s ago  codex  gpt-6-sol  Check status"]
     completion = next(e for e in snapshot.events if e.kind == "turn_completed")
     assert status_render.event(j, completion) == "a (Check status): turn_completed completed"
     assert "jobs=1 running=0 unanswered_urgent=0 size=" in next(status_render.owners(snapshot))

@@ -219,13 +219,13 @@ def pending_input_ids(evs):
     return pending
 
 
-def unanswered(job, evs, pending_native=None):
+def unanswered(job, evs, pending_native=None, *, ignore_queue=False):
     if pending_native is None:
         pending_native = len(pending_input_ids(evs))
     turns = [i for i, e in enumerate(evs)
              if e.get("kind") == "turn_completed" and e.get("purpose") != "compact"]
     start, end = (turns[-2] if len(turns) > 1 else -1), (turns[-1] if turns else len(evs) - 1)
-    if any((job / "steer").glob("[0-9]*.md")):
+    if not ignore_queue and any((job / "steer").glob("[0-9]*.md")):
         return pending_native
     blocking = [
         i
@@ -250,6 +250,20 @@ def quotas(now, errors):
     return result
 
 
+def dirty_worktree(wt):
+    try:
+        run = subprocess.run(
+            ["git", "--no-optional-locks", "-C", str(wt), "status", "--porcelain",
+             "--untracked-files=normal", "--ignore-submodules=none"],
+            capture_output=True,
+            timeout=10,
+            env=command_env(),
+        )
+    except subprocess.TimeoutExpired:
+        return True
+    return run.returncode != 0 or bool(run.stdout)
+
+
 def tidy(job, state, now):
     """Same conservative eligibility as purge: unreadable worktree means dirty."""
     wt = job / "out/wt"
@@ -258,13 +272,7 @@ def tidy(job, state, now):
     if wt.is_symlink() or (job / "out").is_symlink():
         raise ValueError("unsafe worktree")
     if (wt / ".git").exists():
-        run = subprocess.run(
-            ["git", "--no-optional-locks", "-C", str(wt), "status", "--porcelain"],
-            capture_output=True,
-            timeout=10,
-            env=command_env(),
-        )
-        dirty = run.returncode != 0 or bool(run.stdout)
+        dirty = dirty_worktree(wt)
         items.append(TidyItem("worktree", str(wt), job.parent.name, job.name, tree_size(wt), age, dirty))
         if dirty:
             return items

@@ -61,6 +61,11 @@ native observations. Missing native data stays unreported rather than guessed.
 
 ## Steer, resume, peers
 
+Run `agent-bridge peers` inside a worker or `agent-bridge peers <owner>/<name>` from root.
+Check the activity, last event age and queued count before waiting for a reply.
+If a stopped peer is blocking you, send a separate `URGENT:` message asking root to resume
+that job. Leave the original request queued. Only root decides whether to resume it.
+
 After an AGY crash, compare the numbered steer file with user turns near the crash in
 the printed native transcript. Check timestamps and queue order, since text can repeat.
 For example, run `agent-bridge resolve-steer OWNER/JOB 003 sent` to acknowledge confirmed
@@ -96,6 +101,8 @@ outside a worker's sandbox; tool access never grants commit or publication autho
 - Run `agent-bridge retire <owner>/<name> ...` once that condition holds. One call can retire several stopped jobs with the same retention policy; it prints one result per job and processes each independently, so a later job failure does not undo earlier retirements. Retirement archives its prompt head and final report, hides it from active listings/watch/sessions, and records `retiredAt` and `purgeAfter` in its state. The job directory, backend homes, session IDs and worktrees stay in place.
 - Retirement is reversible until the data is purged: `agent-bridge restore <owner>/<name>`, then `agent-bridge resume <owner>/<name>` continues the same native thread/session. Passing the purge date alone does not delete data, so restore still works until purge actually runs.
 - The default retention is 14 days from retirement. Set it for a job with `retire <owner>/<name> --keep-days N` (positive whole days). Repeating retire does not reset its date; restore and retire again to set a new window.
-- `agent-bridge purge` explicitly deletes all retired jobs past their recorded purge date; `purge <owner>/<name>` targets just one eligible job. Nothing purges automatically. Wake's tidy scan counts only expired retired jobs, excluding dirty worktrees and live runners, and asks the root to use `purge`. Purge removes clean `out/wt` git worktrees without force and refuses dirty/unreadable worktrees or live runners.
+- Preview daily cleanup with `agent-bridge gc`. The user timer `agent-bridge-gc.timer` runs `gc --apply`. It permanently removes expired manual retirements with an archive record. It also archives and immediately removes successful jobs with an acknowledged completion and a final report after 14 days of inactivity. There is no second retention period. Disable with `systemctl --user disable --now agent-bridge-gc.timer`.
+- Cleanup skips active owners, watches and runners. It leaves unresolved work, unconfirmed deliveries, queued root requests and dirty or unreadable worktrees alone. A message from a sibling can remain queued after the recipient finishes. After 14 days, these messages can expire with an otherwise eligible job. Cleanup never takes over the owner or wakes workers.
+- `agent-bridge purge` explicitly deletes retired jobs past their recorded purge date. `purge <owner>/<name>` targets one. This manual command bypasses automatic inactivity checks. It removes clean `out/wt` git worktrees without force and refuses dirty or unreadable worktrees and live runners.
 - For immediate disk recovery, `retire <owner>/<name> --purge` archives and permanently deletes that job, bypassing retention. Restore cannot recover purged data. `result <owner>/<name>` still reads the live report while retained, or the archived final report after purge (including older archives); archives contain only the prompt head and up to 2,000 report characters, not native sessions or full transcripts.
 - At the end of a session, review finished work before retiring it; age alone is not a reason to retire. Keep worktrees needed for follow-ups. List dirty worktrees or anything still running for the user's OK; never force-delete them.

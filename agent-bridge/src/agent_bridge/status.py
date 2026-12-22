@@ -274,7 +274,7 @@ class Collector:
             self.host, self.queue, self.host_sample = collect_host(self.host_sample)
             self.host_at = now
         host, queue = self.host, self.queue
-        states = []
+        states, live = [], {}
         caller = os.environ.get("AGENT_BRIDGE_JOB") if os.environ.get(core.WORKER_FLAG) else None
         if os.environ.get(core.WORKER_FLAG) and (not caller or len(caller.split("/")) != 2):
             raise RuntimeError("worker status requires AGENT_BRIDGE_JOB")
@@ -304,17 +304,18 @@ class Collector:
             if root_session is not None and job.parent.name not in bound_owners:
                 continue
             try:
-                states.append((job, read_job(job, self.root)))
+                state = read_job(job, self.root)
+                live[identifier] = runner_source(job, state)
+                states.append((job, state))
             except (OSError, ValueError, RuntimeError):
                 errors.append(f"{identifier}: invalid or unreadable state")
                 unavailable_jobs.append(identifier)
-        nodes = {f"{j.parent.name}/{j.name}" for j, _ in states}
-        live = {f"{j.parent.name}/{j.name}": running(s) for j, s in states}
+        nodes = set(live)
         running_jobs = {identifier for identifier, alive in live.items() if alive}
         for job, state in states:
             identifier = f"{job.parent.name}/{job.name}"
             try:
-                alive = live[identifier]
+                alive = identifier in running_jobs
                 if (job.parent / "ack.json").is_symlink():
                     raise ValueError("unsafe acknowledgement file")
                 cursor = cursor_for(job, read_owner(job.parent))
@@ -394,7 +395,7 @@ class Collector:
                     mode, reason = "waiting_for_root", "waiting for root"
                 if state.get("retiredAt"):
                     retired += 1
-                    mode, reason = "retired", "retired; retained until explicit purge"
+                    mode, reason = "retired", "retired; retained until purge"
                     if timestamp(state["purgeAfter"]) <= now:
                         expired += 1
                         if storage and not alive:
@@ -408,7 +409,7 @@ class Collector:
                 }:
                     self.first_seen[identifier] = now
                 cpu = memory = None
-                if alive and (
+                if live[identifier] == "process" and (
                     identifier not in self.samples or now - self.samples[identifier][0] >= BUSY_WINDOW
                 ):
                     tree = tree_cpu(state.get("runnerPid"))
@@ -516,6 +517,8 @@ class Collector:
                         identity,
                         cursor["through"],
                         cursor["completed"],
+                        queued_steers=sum(1 for _ in (job / "steer").glob("[0-9]*.md")),
+                        last_outcome=None if alive else last_outcome(state, events),
                         waiting=declaration,
                         effort_levels=effort_levels(state, state.get("effortLevels")),
                         in_flight=flight,
@@ -699,12 +702,43 @@ class Collector:
         )
 
 
+def last_outcome(state, events):
+    if state.get("inflight"):
+        return "unconfirmed"
+    if state.get("activeTurnId"):
+        return "interrupted"
+    for event in reversed(events):
+        if event.kind == "turn_completed":
+            if event.status.lower() in ("interrupted", "cancelled"):
+                return "interrupted"
+            return ("finished" if not event.error and event.status.lower() in ("completed", "success")
+                    else "failed")
+        if event.kind in ("error", "turn_failed", "quota_out", "attempt_failed"):
+            return "failed"
+        if event.kind == "stopped":
+            return "stopped"
+        # root_prompt is a receipt written after a successful turn.
+        if event.kind in ("turn_started", "prompt_accepted", "steer_sent"):
+            return "interrupted"
+    return None
+
+
+def runner_source(job, state):
+    # Sandboxed siblings can see the shared lock even when the runner PID is hidden.
+    if running(state):
+        return "process"
+    return "lock" if lock_held(job / "runner.lock") else None
+
+
 def active_watch(owner):
+    return lock_held(owner / "watch.lock")
+
+
+def lock_held(path):
     import fcntl
 
-    path = owner / "watch.lock"
     try:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except FileNotFoundError:
         return False
     try:

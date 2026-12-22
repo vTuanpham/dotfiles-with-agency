@@ -367,7 +367,7 @@ def main():
         and len(sys.argv) > 1
         and not any(flag in sys.argv[1:] for flag in ("-h", "--help"))
         and sys.argv[1] in {*ROOT_COMMANDS, "input", "compact",
-                            "retire", "handoff", "restore", "purge", "sessions", "ack", "group"}
+                            "retire", "handoff", "restore", "purge", "gc", "sessions", "ack", "group"}
     ):
         print("agent-bridge: delegated workers can't drive agent-bridge jobs", file=sys.stderr)
         raise SystemExit(2)
@@ -581,13 +581,16 @@ def main():
     sub.add_parser("handoff", help="transfer one owner namespace to this root session").add_argument(
         "owner", help="owner whose jobs this root will take over"
     )
-    peers = sub.add_parser("peers", help="list sibling jobs under this job's owner")
+    peers = sub.add_parser("peers", help="show sibling activity, outcomes and queued messages")
     peers.add_argument("job", nargs="?", help="job used to select the owner; defaults to AGENT_BRIDGE_JOB")
     result = sub.add_parser("result", help="print messages from a job's final turn")
     result.add_argument("job", help="job as <owner>/<name>")
     result.add_argument("--all", action="store_true", help="print every message from every turn")
     ack = sub.add_parser("ack", help="acknowledge urgent events displayed by watch")
     ack.add_argument("owner", nargs="+", help="owner or <owner>/<name>")
+    gc = sub.add_parser("gc", help="preview expired retirements and completed jobs inactive for 14 days",
+                        description="Preview daily cleanup. Only --apply permanently removes job data.")
+    gc.add_argument("--apply", action="store_true", help="archive and permanently delete eligible jobs")
     retire = sub.add_parser("retire", help="archive and hide a stopped job; restorable until purged")
     retire.add_argument("job", nargs="+", help="one or more jobs as <owner>/<name>")
     retire.add_argument("--keep-days", type=int, default=14,
@@ -706,6 +709,14 @@ def main():
                 if waiting.write(job, value):
                     log(job, "waiting_declared")
                 print(f"waiting: {a.on} for {a.duration}s")
+                if peer:
+                    target = resolve_job(peer)
+                    state = load_state(target)
+                    live = status.runner_source(target, state)
+                    if state.get("retiredAt") or state.get("inflight") and not live:
+                        print(f"Ask root to inspect {peer} before retrying.")
+                    elif not live:
+                        print(f"{peer} has no runner. " + status_render.wake_hint(peer))
             return
         if a.command == "group":
             groups.require_root()
@@ -764,6 +775,10 @@ def main():
                 for notice in snapshot.group_events:
                     print(status_render.group_notice(notice))
             return
+        if a.command == "gc":
+            from .cleanup import sweep
+
+            return sweep(JOBS, ARCHIVE, result_text, a.apply)
         if a.command == "retire":
             jobs = [resolve_job(name) for name in a.job]
             if len(set(jobs)) != len(jobs):
@@ -836,7 +851,7 @@ def main():
                 raise RuntimeError("peers needs AGENT_BRIDGE_JOB or a <job> argument")
             job = resolve_job(value)
             snapshot = status.Collector(job.parent.parent).collect([job.parent.name], include_quotas=False)
-            for line in status_render.peers(snapshot):
+            for line in status_render.peers(snapshot, caller_job):
                 print(line)
             return
         if a.command == "result":

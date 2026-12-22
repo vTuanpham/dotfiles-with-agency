@@ -81,13 +81,52 @@ def peer_conversations(snapshot):
                 yield peer_message(message)
 
 
-def peers(snapshot):
+def peer_state(job):
+    if job.state in {"blocked_on_question", "waiting_for_root"} or job.unanswered_urgent:
+        return "! needs root"
+    if job.state in {"paused", "waiting_for_heavy", "retrying"}:
+        return "◷ " + {"paused": "paused", "waiting_for_heavy": "resource queue",
+                       "retrying": "retrying"}[job.state]
+    if job.running:
+        if job.waiting:
+            target = job.waiting.peer.split("/")[-1] if job.waiting.peer else job.waiting.kind
+            return f"◷ waiting on {target}"
+        if job.stall.state == "stalled":
+            return "! stalled"
+        return "● working" + (" · tool" if job.in_flight or job.now_doing == "tool" else "")
+    if job.last_outcome == "finished":
+        return "✓ finished"
+    return f"! {job.last_outcome}" if job.last_outcome else "○ idle"
+
+
+def wake_hint(identifier):
+    return f"If blocked, tell root: URGENT: Please resume {identifier}."
+
+
+def peers(snapshot, caller=None):
+    rows = []
+    hints = []
     for job in snapshot.jobs:
-        if not job.retired_at:
-            yield (
-                f"{job.name}\t{job.backend or 'unknown'}\t{job.model or ''}\t{job.title}\t"
-                f"{'running' if job.running else 'idle'}"
-            )
+        if job.retired_at:
+            continue
+        details = [peer_state(job)]
+        if job.queued_steers:
+            details.append(f"{job.queued_steers} queued")
+        age = job.last_event_age_seconds
+        if age is not None:
+            for divisor, unit in ((86400, "d"), (3600, "h"), (60, "m"), (1, "s")):
+                if age >= divisor or divisor == 1:
+                    details.append(f"{age // divisor}{unit} ago")
+                    break
+        name = job.name + (" (you)" if job.id == caller else "")
+        rows.append((name, " · ".join(details), job.backend or "unknown", job.model or "", job.title))
+        if (caller and job.id != caller and job.queued_steers and not job.running
+                and job.last_outcome != "unconfirmed"):
+            hints.append(wake_hint(job.id))
+    widths = [max(map(len, column)) for column in zip(*rows)]
+    for row in rows:
+        yield "  ".join(cell.ljust(width) for cell, width in zip(row, widths)).rstrip()
+    yield from hints
     yield from peer_conversations(snapshot)
 
 
@@ -131,7 +170,8 @@ def status_line(job, *, include_resources=True):
     name = label(job)
     resources = f" memory={job.memory_cap} cpu={job.cpu_cap}" if include_resources else ""
     if not job.running:
-        return f"status: {name} {job.state}{resources}"
+        queue = f" · {job.queued_steers} queued" if job.queued_steers else ""
+        return f"status: {name} {job.state}{queue}{resources}"
     if job.waiting or job.in_flight:
         return f"status: {name} {job.stall.reason}{resources}"
     if job.state in {"waiting_for_heavy", "paused", "blocked_on_question"}:

@@ -76,6 +76,10 @@ def test_worker_command_round_trip_clear_and_allowlist(world, monkeypatch, capsy
     monkeypatch.setattr(sys, "argv", ["agent-bridge", "waiting", "--on", "peer", "--peer", "b",
                                      "--for", "20m", "--note", "review reply"])
     cli.main()
+    assert "Please resume" not in capsys.readouterr().out
+    core.save(world / "owner/b/state.json", {"backend": "codex"})
+    cli.main()
+    assert "URGENT: Please resume owner/b" in capsys.readouterr().out
     record = core.load_state(world / "owner/a")["waiting"]
     assert waiting.decode(record, "owner", NOW) == DeclaredWait("peer", "review reply", stamp(NOW),
                                                               1200, "owner/b")

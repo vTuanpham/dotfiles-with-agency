@@ -422,7 +422,8 @@ stays at its numbers until it resets; one stale reading marks the range.
 
 Retired Bridge jobs leave the crew row. The tidy scan counts retired jobs past their purge date,
 excludes dirty worktrees, and asks the root to run `agent-bridge purge`. `agent-bridge restore`
-reactivates a retained job with its original session.
+reactivates a retained job with its original session. [Bridge](../agent-bridge/README.md)
+also checks for eligible jobs daily when its cleanup timer is enabled.
 
 </details>
 

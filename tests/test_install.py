@@ -101,6 +101,8 @@ class InstallTests(unittest.TestCase):
                          ".claude/hooks/resource-context.py",
                          ".config/opencode/plugins/agent-process-guard.js",
                          ".config/opencode/bridge-tabs",
+                         ".config/systemd/user/agent-bridge-gc.timer",
+                         ".config/systemd/user/agent-bridge-gc.service",
                          ".config/systemd/user/agent-lab-gc.timer",
                          ".config/systemd/user/agent-lab-gc.service"):
                 link = Path(tmp) / name

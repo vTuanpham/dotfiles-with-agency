@@ -7,9 +7,11 @@ the other harnesses: start a job from a written brief, watch it live, steer or i
 Keep the job for related follow-ups; retire it only when its work is resolved and its context is no longer needed.
 `retire <owner>/<name>` archives the report and hides the job, keeping its data in place for
 14 days by default (`--keep-days N`). `restore <owner>/<name>` makes it active again, and
-`resume` continues the original thread/session. `purge` deletes expired retired jobs only
-when explicitly run; `retire --purge` deletes immediately. Both keep archived reports readable
-with `result`, but purged sessions cannot be restored. See `agent-bridge guide workflow`.
+`resume` continues the original thread/session. The [daily timer](../systemd/README.md)
+permanently deletes eligible expired retirements. It also archives and deletes acknowledged,
+completed jobs after 14 inactive days in one pass. Preview with `agent-bridge gc`.
+Purged sessions cannot be restored. `result` retains up to 2,000 characters of the final report.
+See `agent-bridge guide workflow` for the checks and manual controls.
 Jobs persist under `~/.local/state/agent-bridge`, so another root can resume or take over, and
 workers can message each other with `TO <peer>:`. Plain worker messages, including ones addressed `TO root:`,
 go to the coordinator as info.
