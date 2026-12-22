@@ -199,8 +199,8 @@ def run(job, state, path, prompt, resume=False, compact=False):
     from .agy_acp import run as run_acp
 
     if resume:
-        if state.get("agyAuthId") and not sync_auth(job, state):
-            raise RuntimeError("AGY worker credentials changed elsewhere; inspect before resuming")
+        # Recover a refresh left by a killed runner. If both copies changed, the registry wins.
+        sync_auth(job, state)
         set_auth(job, state, agy_auth.current())
         save(path, state)
     try:
@@ -208,8 +208,8 @@ def run(job, state, path, prompt, resume=False, compact=False):
     finally:
         try:
             if not sync_auth(job, state):
-                log(job, "auth_detached", level="urgent",
-                    message="AGY account credentials changed elsewhere; this worker keeps its own login.")
+                log(job, "auth_refresh_conflict", level="info",
+                    message="AGY login refreshed elsewhere. The next resume will use the current CLI login.")
             save(path, state)
         except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
             log(job, "auth_detached", level="urgent",

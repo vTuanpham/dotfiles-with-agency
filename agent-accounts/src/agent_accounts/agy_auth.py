@@ -104,7 +104,7 @@ def export(account, destination, *, environ=None):
 
 
 def sync(account, token, identity, previous_digest):
-    """Import a refreshed worker token only if the registry has not changed."""
+    """Return False only when the same account's registry credential also changed."""
     token = Path(token)
     if not token.is_file() or digest(token) == previous_digest:
         return True
@@ -118,14 +118,19 @@ def sync(account, token, identity, previous_digest):
         fcntl.flock(lock, fcntl.LOCK_EX)
         with tempfile.TemporaryDirectory(prefix=".agy-auth-sync-", dir=token.parent) as temp:
             current = Path(temp) / "token"
-            if export(account, current) != identity or digest(current) != previous_digest:
+            if export(account, current) != identity:
+                raise RuntimeError("agy-auth account identity changed. Check the original account alias.")
+            if digest(current) != previous_digest:
                 return False
             env = environment()
             result = subprocess.run(["agy-auth", "import", str(token), "--json"], env=env,
                                     capture_output=True, text=True, timeout=30)
             if result.returncode or len(result.stdout.encode()) > 1048576:
-                return False
+                raise RuntimeError("agy-auth import failed. The worker still has its refreshed login.")
             data = json.loads(result.stdout)
             imported = data.get("data", {}).get("imported", [])
-            return (data.get("schema_version") == 1 and data.get("command") == "import"
-                    and len(imported) == 1 and imported[0].get("id") == identity)
+            if (data.get("schema_version") != 1 or data.get("command") != "import"
+                    or not isinstance(imported, list) or len(imported) != 1
+                    or not isinstance(imported[0], dict) or imported[0].get("id") != identity):
+                raise RuntimeError("agy-auth import did not confirm the original account.")
+            return True

@@ -1,21 +1,48 @@
 import json
 import re
+from unittest.mock import Mock
 
-from agent_bridge import agy, agy_write
+import pytest
+
+from agent_bridge import agy, agy_acp, agy_write, core
 
 
-def test_resume_uses_current_cli_account(tmp_path, monkeypatch):
-    from agent_bridge import agy_acp
-
-    state = {"account": "previous", "agyAuthId": "old", "agyAuthDigest": "old"}
+@pytest.mark.parametrize("current", ["first", "second"])
+def test_resume_after_concurrent_refresh_delivers_queued_steer(tmp_path, monkeypatch, current):
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    token = tmp_path / "home" / agy.TOKEN
+    token.parent.mkdir(parents=True)
+    token.write_text("original")
+    state = {"backend": "agy", "cwd": str(tmp_path), "conversationId": "existing", "account": "first",
+             "agyAuthId": "id-first", "agyAuthDigest": agy.agy_auth.digest(token)}
     path = tmp_path / "state.json"
-    selected = []
-    monkeypatch.setattr(agy, "sync_auth", lambda *args: True)
-    monkeypatch.setattr(agy.agy_auth, "current", lambda: "current")
-    monkeypatch.setattr(agy, "set_auth", lambda job, state, account: selected.append(account))
-    monkeypatch.setattr(agy_acp, "run", lambda *args, **kwargs: None)
-    agy.run(tmp_path, state, path, "continue", resume=True)
-    assert selected == ["current"]
+    core.save(path, state)
+    queued = core.make_steer(tmp_path, "continue")
+    token.write_text("worker refresh")
+
+    def export(account, destination):
+        destination.write_text(f"registry refresh {account}")
+        return f"id-{account}"
+
+    monkeypatch.setattr(agy.agy_auth, "current", lambda: current)
+    monkeypatch.setattr(agy.agy_auth, "export", export)
+    monkeypatch.setattr(agy.subprocess, "run", lambda *_a, **_kw: pytest.fail("unexpected import"))
+    monkeypatch.setattr(agy_acp.quota_pressure, "sample_agy", lambda *_: None)
+    rpc = Mock(seq=0, events=[])
+    rpc.call.side_effect = [{"protocolVersion": 1}, {}]
+    rpc.read.side_effect = [{"id": "prompt-1", "result": {"stopReason": "end_turn"}}]
+    monkeypatch.setattr(agy_acp, "Rpc", lambda *_: rpc)
+    agy.run(tmp_path, state, path, "", resume=True)
+
+    rpc.call.assert_called_with("session/resume", {"sessionId": "existing", "cwd": str(tmp_path),
+                                                 "mcpServers": []})
+    rpc.send.assert_called_once()
+    assert rpc.send.call_args.args[0]["params"]["prompt"][0]["text"] == "continue"
+    assert (queued.parent / "sent" / queued.name).exists()
+    saved = core.load_state(tmp_path)
+    assert saved["conversationId"] == "existing" and saved["account"] == current
+    assert token.read_text() == f"registry refresh {current}"
+    assert saved["agyAuthId"] == f"id-{current}" and saved["agyAuthDigest"] == agy.agy_auth.digest(token)
 
 
 def test_build_home_never_touches_real_agy_store(tmp_path, monkeypatch):

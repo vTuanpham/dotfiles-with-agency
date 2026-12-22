@@ -2,7 +2,12 @@
 
 - Read `model-guide models --backend agy` for the models, but pass Bridge the base model and the level separately: `agy models` fuses the level into the name (`gemini-3.8-flash-low`) while an ACP session offers `gemini-3.8-flash` plus `--effort low|medium|high`, and rejects the fused name. A rejected model's error lists what the session offers; use task evidence and actual account constraints for selection. Native inventory is distinct from Bridge's existing GPT-OSS policy exclusion.
 - Quota observations retain native bucket IDs, window periods, reset times and reported model membership. A provider group name, equal percentages or matching resets do not establish shared membership or model access.
-- `agy-auth` owns account inventory and sign-in. A worker uses the current CLI account. Each worker receives its own private credential. Refreshed credentials return to the registry only if the original registry snapshot is unchanged.
+- `agy-auth` owns account inventory and sign-in. Each worker receives a private copy
+  of the current CLI login. A worker refresh updates the registry only when its
+  original snapshot still matches. If both copies refresh independently, the next
+  resume or idle steer uses the current CLI login and keeps the conversation.
+  If a previous steer failed at startup, use `agent-bridge resume OWNER/JOB` to
+  deliver the queued message once. Check the queue before sending it again.
 - Bridge reads the selected thinking level from the native ACP session configuration.
 - **Compact**: `agent-bridge compact <job>` resumes an idle session, discovers ACP's compact command and confirms a new native checkpoint before reporting success.
 - Bridge requests `read_file(*)` under [AGY's native rules](https://antigravity.google/docs/permissions/#cli-fine-grained-permissions).

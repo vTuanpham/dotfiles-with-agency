@@ -54,6 +54,30 @@ def test_sync_does_not_overwrite_newer_registry_token(tmp_path, monkeypatch):
     assert not agy_auth.sync("a1", token, "acct_fixture", "old-digest")
 
 
+@pytest.mark.parametrize("failure", ["changed identity", "failed import", "wrong receipt"])
+def test_sync_distinguishes_failures_from_concurrent_refresh(tmp_path, monkeypatch, failure):
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    token = tmp_path / "worker-token"
+    token.write_text("worker refresh")
+    baseline = tmp_path / "baseline"
+    baseline.write_text("original")
+
+    def export(account, destination):
+        destination.write_text("original")
+        return "other" if failure == "changed identity" else "acct_fixture"
+
+    def run(command, **kwargs):
+        assert failure != "changed identity"
+        return SimpleNamespace(returncode=int(failure == "failed import"), stdout=json.dumps({
+            "schema_version": 1, "command": "import", "data": {"imported": [{"id": "other"}]}}))
+
+    monkeypatch.setattr(agy_auth, "export", export)
+    monkeypatch.setattr(subprocess, "run", run)
+    with pytest.raises(RuntimeError, match="agy-auth"):
+        agy_auth.sync("a1", token, "acct_fixture", agy_auth.digest(baseline))
+    assert token.read_text() == "worker refresh"
+
+
 def test_sync_imports_only_matching_account_and_unchanged_registry(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     token = tmp_path / "worker-token"
