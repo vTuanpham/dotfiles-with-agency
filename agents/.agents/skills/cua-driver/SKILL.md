@@ -14,7 +14,8 @@ foreground preferences. A current task restriction takes precedence.
 
 1. Find the exact app and window with `list_windows`. Use `get_window_state`
    with its PID and window ID. Start with `include_screenshot: false` for controls.
-   Check completeness. Use a targeted query or `zoom` for details.
+   Check completeness. Narrow the tree with `query`. For pixel detail, request
+   a window screenshot with `max_image_dimension: 0` for native resolution.
 2. If recording is requested, follow [task recording](../../../../computer-use/README.md#task-recording)
    before acting. Use `run_steps` with explicit `pid`, `window_id`, named controls
    and `observe: {}` up to the next decision or approval. Keep the pointer visible.
@@ -28,7 +29,6 @@ foreground preferences. A current task restriction takes precedence.
 
 One coordinator owns the desktop. Windows sessions share the human's apps.
 Physical input and focus changes require explicit permission.
-Keep `move_cursor` in window scope.
 Do not move or resize WSLg windows hosted by `msrdc.exe` through Windows.
 The displayed frame can move independently of Linux click targets.
 
