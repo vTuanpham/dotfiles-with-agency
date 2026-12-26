@@ -1,4 +1,4 @@
-"""Root-only inspection, pause and cancellation of cooperative heavy requests."""
+"""Host queue controls and worker withdrawal of queued requests."""
 
 import json
 import os
@@ -7,22 +7,19 @@ import sys
 import time
 
 from . import heavy, resources
-from .identity import identity, native_attribution
+from .heavy import request_id
+from .identity import identity, worker
 
 TERM_GRACE = 5
 
 
-def request_id(path):
-    return path.stem.rsplit("-", 1)[-1][:12]
-
-
 def require_root(json_owner=None):
-    if os.environ.get("AGENT_RESOURCES_WORKER") or native_attribution()[1] is not None:
+    if worker() is not None:
         if json_owner is not None and json_owner == identity():
             return
         raise RuntimeError(
-            "delegated workers cannot control the heavy queue or inspect other owners; "
-            "ask the root"
+            "delegated workers cannot control the heavy queue globally; "
+            "only their own queued requests can be cancelled"
         )
 
 
@@ -235,28 +232,26 @@ def holder_memory(path, row):
 
 
 def cancel(target):
-    require_root()
+    caller = worker()
+    owner = identity()
+    if caller is not None and (not owner or not any(caller)):
+        raise RuntimeError("delegated workers cannot control the heavy queue without a worker identity")
     folder = heavy.prepare()
     with heavy.gate(folder):
         matches = [(path, row) for path, row in heavy.entries(folder)
-                   if target in (request_id(path), path.stem, row.get("job"))]
+                   if target and target in (request_id(path), path.stem, row.get("job"))]
         if len(matches) != 1:
-            raise ValueError("ambiguous heavy request; use an id from heavy list" if matches
-                             else "no live heavy request matches; use heavy list")
-        selected, request = matches[0]
-    if request["owner"] is not None and request["owner"] != identity():
-        raise RuntimeError("request belongs to a different root session")
-    _cancel_request(folder, target, selected)
-
-
-def _cancel_request(folder, target, selected):
-    with heavy.gate(folder):
-        matches = [(path, row) for path, row in heavy.entries(folder)
-                   if path == selected and target in (request_id(path), path.stem, row.get("job"))]
-        if len(matches) != 1:
-            raise RuntimeError("heavy request changed before cancellation; refresh heavy list")
+            reason = "ambiguous heavy request" if matches else "no live heavy request matches"
+            source = "the wait message (request=)" if caller else "agent-resources list"
+            raise ValueError(f"{reason}; use an ID from {source}")
         path, row = matches[0]
-        if row["owner"] is not None and row["owner"] != identity():
+        if caller is not None:
+            child = heavy.read_state(heavy.worker_path(path)) if row["agent_id"] is not None else ""
+            if row["owner"] != owner or (row["job"], child) != caller:
+                raise RuntimeError("delegated workers cannot control another worker's or root's request")
+            if row["running"]:
+                raise RuntimeError("request already running; ask root to stop it")
+        elif row["owner"] is not None and row["owner"] != owner:
             raise RuntimeError("request belongs to a different root session")
         control = row["control"]
         if not row["running"]:

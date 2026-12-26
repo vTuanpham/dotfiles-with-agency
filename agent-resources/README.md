@@ -41,12 +41,12 @@ or cap.
 The private queue is `/tmp/agent-resources-<uid>` or `$AGENT_RESOURCES_HOME`,
 independent of HOME/TMPDIR. All participants on a host use the same queue path.
 `AGENT_RESOURCES_SLICE` names an optional shared systemd budget (default agent.slice);
-Bridge supplies its existing codex.slice integration explicitly. Worker environments
-carry a controller identity and cannot mutate the queue or list other owners' requests;
-they can read JSON rows filtered to that exact controller. The snapshot's admission
-totals remain shared across the host. Cancellation of a known
-controller's request requires that exact root identity. This protects against
-accidental session crossover, not an untrusted process with the same OS account.
+Bridge supplies its existing codex.slice integration explicitly. Workers can
+withdraw their own queued commands with `agent-resources cancel <id>` using
+the `request=` ID in the wait message. Only the owning root can stop a running
+command. Workers can read JSON rows filtered to their exact controller while
+admission totals remain host-wide. These cooperative checks protect against
+accidental session crossover. Processes sharing a Unix account still share trust.
 
 An explicit memory cap must be enforceable; an unavailable systemd scope is an
 error. Existing inherited caps are preserved. Inspect actual limits and use

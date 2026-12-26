@@ -299,6 +299,31 @@ def test_worker_can_read_only_its_owner_filtered_json_rows(queue, monkeypatch, c
             call()
 
 
+def test_worker_cannot_stop_a_running_request_or_cancel_an_ambiguous_job(queue, monkeypatch):
+    monkeypatch.setenv("AGENT_RESOURCES_WORKER", "1")
+    monkeypatch.setenv("AGENT_RESOURCES_OWNER", "codex:root")
+    monkeypatch.setenv("AGENT_RESOURCES_JOB", "owner/build")
+    for path, row in (request("first", running=True), request("second")):
+        row.update(owner="codex:root", job="owner/build", agent_id=None)
+        queue.append((path, row))
+    with pytest.raises(ValueError, match="ambiguous.*request="):
+        control.cancel("owner/build")
+    with pytest.raises(RuntimeError, match="already running"):
+        control.cancel("first")
+    assert not any(row["control"]["cancelled"] for _, row in queue)
+
+
+def test_agent_label_does_not_delegate_root_request(queue, monkeypatch):
+    monkeypatch.setenv("CODEX_SESSION_ID", "root")
+    monkeypatch.setenv("CODEX_THREAD_ID", "child")
+    path, row = request("labelled")
+    row.update(owner="codex:root", job="", agent_id="child")
+    queue.append((path, row))
+    with pytest.raises(RuntimeError, match="another worker"):
+        control.cancel("labelled")
+    assert not row["control"]["cancelled"]
+
+
 def test_codex_root_and_explicit_agent_label_keep_root_authority(monkeypatch):
     monkeypatch.setenv("CODEX_SESSION_ID", "root")
     monkeypatch.setenv("CODEX_THREAD_ID", "root")

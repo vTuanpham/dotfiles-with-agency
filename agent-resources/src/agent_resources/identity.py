@@ -38,6 +38,14 @@ def native_attribution():
         raise ValueError("invalid native controller identity") from None
 
 
+def worker():
+    """Bridge job and native child, independent of a command's optional attribution label."""
+    child = native_attribution()[1]
+    if child is None and not os.environ.get("AGENT_RESOURCES_WORKER"):
+        return None
+    return os.environ.get("AGENT_RESOURCES_JOB", ""), child or os.environ.get("AGENT_RESOURCES_AGENT_ID", "")
+
+
 def identity():
     explicit = os.environ.get("AGENT_RESOURCES_OWNER")
     if explicit is not None:

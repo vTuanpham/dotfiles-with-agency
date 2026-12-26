@@ -18,5 +18,7 @@ Use `--exclusive` for timing isolation only, never for test suites.
 Start a run that may queue or last long as the harness's native background job
 and collect it through its completion notice; a blocking call holds back steers
 until it returns. Queue waits and root pauses are normal; inspect/report a dead holder or an
-unpaused wait over 30 minutes. Root controls live requests with list, cancel,
-pause and resume; workers ask their root. Keep inherited caps and sandbox rules.
+unpaused wait over 30 minutes. To withdraw your own queued command, use
+`agent-resources cancel <id>` with the `request=` ID in its wait message.
+Workers ask root to stop running commands or pause or resume admissions.
+Keep inherited caps and sandbox rules.

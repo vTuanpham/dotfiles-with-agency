@@ -48,7 +48,20 @@ user can select “Yes, and don't ask again” at that prompt; Claude stores the
 resulting rule in project-local settings. Keep approvals specific to the commands
 the user intends to permit. See [Claude Code settings](https://code.claude.com/docs/en/settings).
 
-## Root queue controls
+## Queue controls
+
+To withdraw your own queued command, copy the ID after `request=` from the
+wait message and run `agent-resources cancel <id>`. A Bridge worker can also
+use `agent-resources cancel "$AGENT_RESOURCES_JOB"` if the job has one request.
+If the command has already started, ask root to stop it.
+
+Worker cancellation requires the same known controller, Bridge job and native
+child identity as the original request, with at least a job or a child ID.
+An attribution label alone grants no control. Older labeled requests without
+the submitting worker's identity need root. Admission and cancellation share
+the queue lock, so a worker can never signal a command that started first.
+
+Root controls the full queue:
 
 ```sh
 agent-resources list
@@ -58,9 +71,8 @@ agent-resources pause --reason "reviewing host load"
 agent-resources resume
 ```
 
-Workers (`AGENT_RESOURCES_WORKER`) cannot list globally or change the queue; they
-may read `list --json --owner <exact-controller-identity>` for that controller's
-request rows. Workers may still run commands through `agent-resources run --mem SIZE -- ...`.
+Workers can read `list --json --owner <exact-controller-identity>` for their own
+controller's request rows. Global listing, pause and resume require root.
 `list` shows each live request's id, owning job, executable basename (never arguments), declared need,
 exclusivity, running/queued/cancelling state, wait/elapsed time and kernel-lock
 liveness. Dead unlocked records and their control metadata are removed on scan.
@@ -84,7 +96,7 @@ An id identifies one request, not the worker job. `cancel` also accepts an exact
 `owner/job`, but refuses if that job has multiple requests; use a listed id.
 
 Cancelling a queued request prevents admission; on its next poll (normally one
-second) the waiting command prints `cancelled by root while queued; exit=125`
+second) the waiting command prints `cancelled while queued; exit=125`
 on stderr and exits **125**. That code is reserved for queue cancellation; normal
 command exit codes still pass through and could themselves be 125. Cancelling a
 running request sends **SIGTERM**, then **SIGKILL after five seconds** if still
@@ -97,11 +109,10 @@ If the waiting wrapper receives an external `SIGTERM`, it prints that the
 workload did not start, releases its queue entry and preserves signal exit
 status (usually **143** in a shell). The signal does not identify its source.
 
-Cancellation verifies process identity against the inherited request descriptor
-and checks process start times before escalation; it never signals a worker
-runner's process group. Run controls from the host root harness so `/proc`
-can see holder processes. Cancellation checks controller identity before changing a request. A known controller's request
-can be cancelled only from that exact root session.
+To stop a running request, use the owning root session on the host so `/proc`
+can see holder processes. Cancellation verifies the inherited request descriptor
+and checks process start times before escalation. It never signals a worker
+runner's process group.
 
 `pause` admits no new heavy commands; running commands and ordinary unwrapped
 work continue. The default reason is `maintenance`; reasons are at most 200

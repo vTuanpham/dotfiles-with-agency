@@ -63,7 +63,7 @@ def test_list_and_cancel_queued_without_stopping_worker_or_holder(host, tmp_path
         command(monkeypatch, "cancel", identifier)
         _, stderr = queued.communicate(timeout=5)
         assert queued.returncode == 125
-        assert b"cancelled by root while queued; exit=125" in stderr
+        assert b"cancelled while queued; exit=125" in stderr
         assert not (tmp_path / "queued").exists()
         assert holder.poll() is None and not path.exists()
         assert not heavy.control_path(path).exists()

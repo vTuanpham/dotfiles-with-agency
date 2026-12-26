@@ -15,7 +15,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from .identity import agent_id as resource_agent_id
-from .identity import identity, validate_agent_id
+from .identity import identity, validate_agent_id, worker
 from .resources import MIB, limits, memory_size, pressure, wait_reason
 
 PROC = Path("/proc")
@@ -60,6 +60,10 @@ def write_request(fd, row):
     os.write(fd, json.dumps(row).encode())
 
 
+def request_id(path):
+    return path.stem.rsplit("-", 1)[-1][:12]
+
+
 def reservation_path(path):
     return path.with_suffix(".request.need")
 
@@ -75,6 +79,11 @@ def wait_path(path):
 def agent_path(path):
     # Other versions may read the same live queue and reject unknown request fields.
     return path.with_suffix(".request.agent")
+
+
+def worker_path(path):
+    # A root's --agent-id label alone must never delegate cancellation to that agent.
+    return path.with_suffix(".request.worker")
 
 
 def read_agent_id(path):
@@ -252,7 +261,7 @@ def entries(folder, own=None, dead=None):
     result = []
     for temporary in folder.glob(".state-*"):
         temporary.unlink()
-    for suffix in ("need", "control", "agent", "wait"):
+    for suffix in ("need", "control", "agent", "worker", "wait"):
         for metadata in folder.glob(f"*.request.{suffix}"):
             if not metadata.with_suffix("").exists():
                 metadata.unlink()
@@ -276,6 +285,7 @@ def entries(folder, own=None, dead=None):
                     reservation_path(path).unlink(missing_ok=True)
                     control_path(path).unlink(missing_ok=True)
                     agent_path(path).unlink(missing_ok=True)
+                    worker_path(path).unlink(missing_ok=True)
                     wait_path(path).unlink(missing_ok=True)
                     continue
             if os.fstat(fd).st_size > 4096:
@@ -401,6 +411,8 @@ def run(command, memory_max=None, mem=None, exclusive=False, agent_id=None):
                     os.write(attribution_fd, json.dumps({"agent_id": agent_id}).encode())
                 finally:
                     os.close(attribution_fd)
+                if caller := worker():
+                    write_state(worker_path(path), caller[1])
             metadata_fd = os.open(reservation_path(path), os.O_WRONLY | os.O_CREAT | os.O_EXCL
                                   | os.O_NOFOLLOW, 0o600)
             try:
@@ -422,7 +434,7 @@ def run(command, memory_max=None, mem=None, exclusive=False, agent_id=None):
                 rows = entries(folder, path, dead)
                 own = dict(rows)[path]
                 if own["control"]["cancelled"]:
-                    print(f"heavy: cancelled by root while queued; exit={CANCELLED_EXIT}",
+                    print(f"heavy: cancelled while queued; exit={CANCELLED_EXIT}",
                           file=sys.stderr, flush=True)
                     raise SystemExit(CANCELLED_EXIT)
                 rows = [(p, row) for p, row in rows
@@ -478,7 +490,8 @@ def run(command, memory_max=None, mem=None, exclusive=False, agent_id=None):
                     write_state(wait_path(path), blocked)
                     last_blocked = blocked
             occupied = f"{active}/{cap} slots busy" if cap is not None else f"{active} running; hard cap=none"
-            message = (f"queue position {position}/{len(waiting)}; {occupied}; need={need / MIB:g}MiB "
+            message = (f"request={request_id(path)}; queue position {position}/{len(waiting)}; "
+                       f"{occupied}; need={need / MIB:g}MiB "
                        f"reserved={reserved / MIB:g}MiB budget={budget / MIB:g}MiB "
                        f"free={free / MIB:g}MiB; {queue_reason}")
             if selected is not None and selected != path and not reason:
@@ -527,6 +540,7 @@ def run(command, memory_max=None, mem=None, exclusive=False, agent_id=None):
             reservation_path(path).unlink(missing_ok=True)
             control_path(path).unlink(missing_ok=True)
             agent_path(path).unlink(missing_ok=True)
+            worker_path(path).unlink(missing_ok=True)
             wait_path(path).unlink(missing_ok=True)
     if terminated:
         signal.raise_signal(signal.SIGTERM)

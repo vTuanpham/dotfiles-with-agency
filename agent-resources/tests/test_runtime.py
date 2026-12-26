@@ -1,6 +1,7 @@
 import fcntl
 import json
 import os
+import re
 import select
 import shutil
 import signal
@@ -49,6 +50,52 @@ def test_sigterm_while_queued_reports_no_start_and_releases_request(tmp_path, mo
         assert process.returncode == -signal.SIGTERM
         assert not stdout and "SIGTERM before starting the command" in stderr
         assert not list(folder.glob("*.request*"))
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.communicate(timeout=5)
+
+
+@pytest.mark.parametrize("worker,sibling", [
+    ({"AGENT_RESOURCES_OWNER": "agy:root", "AGENT_RESOURCES_WORKER": "1",
+      "AGENT_RESOURCES_JOB": "team/build"}, {"AGENT_RESOURCES_JOB": "team/test"}),
+    ({"CODEX_SESSION_ID": "root", "CODEX_THREAD_ID": "child"}, {"CODEX_THREAD_ID": "sibling"}),
+    ({"AGENT_RESOURCES_OWNER": "claude:root", "AGENT_RESOURCES_WORKER": "1",
+      "AGENT_RESOURCES_AGENT_ID": "child"}, {"AGENT_RESOURCES_AGENT_ID": "sibling"}),
+    ({"AGENT_RESOURCES_OWNER": "opencode:root", "AGENT_RESOURCES_WORKER": "1",
+      "AGENT_RESOURCES_JOB": "team/build", "AGENT_RESOURCES_AGENT_ID": "child"},
+     {"AGENT_RESOURCES_AGENT_ID": "sibling"}),
+])
+def test_worker_withdraws_only_own_queued_command(tmp_path, monkeypatch, worker, sibling):
+    folder = tmp_path / "queue"
+    monkeypatch.setenv("AGENT_RESOURCES_HOME", str(folder))
+    control.pause("test hold")
+    env = {"PATH": os.defpath, "HOME": str(tmp_path), "AGENT_RESOURCES_HOME": str(folder),
+           "PYTHONPATH": str(Path(heavy.__file__).parents[1]), "AGENT_RESOURCES_MIN_AVAILABLE_MIB": "0",
+           **worker}
+    cli = [sys.executable, "-m", "agent_resources.cli"]
+    process = subprocess.Popen(
+        [*cli, "run", "--mem", "1MiB", "--", sys.executable, "-c", "print('started')"],
+        env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+    )
+    try:
+        assert select.select([process.stderr], [], [], 10)[0]
+        wait = process.stderr.readline()
+        identifier = re.search(r"request=([0-9a-f]{12});", wait)
+        assert identifier and "paused by root" in wait
+        target = identifier[1]
+        for other in (sibling, {"AGENT_RESOURCES_OWNER": "other:root"}):
+            denied = subprocess.run([*cli, "cancel", target], env={**env, **other},
+                                    capture_output=True, text=True, timeout=5)
+            assert denied.returncode == 1 and "another worker" in denied.stderr
+        assert process.poll() is None
+        subprocess.run([*cli, "cancel", worker.get("AGENT_RESOURCES_JOB", target)],
+                       env=env, check=True, timeout=5)
+        stdout, stderr = process.communicate(timeout=5)
+        assert process.returncode == 125 and not stdout
+        assert "cancelled while queued; exit=125" in stderr
+        assert not list(folder.glob("*.request*"))
+        assert heavy.pause_state(folder)["reason"] == "test hold"
     finally:
         if process.poll() is None:
             process.kill()

@@ -20,7 +20,8 @@ def main():
     listing.add_argument("--json", action="store_true", help="emit a versioned request snapshot")
     listing.add_argument("--owner", help="filter by exact controller identity")
     commands.add_parser("guide", help="read admission, ownership and cancellation details")
-    commands.add_parser("cancel", help="cancel a request owned by this root").add_argument("target")
+    commands.add_parser("cancel", help="cancel a request (workers: own queued requests only)").add_argument(
+        "target", help="request ID from the wait message or an unambiguous owner/job")
     commands.add_parser("pause", help="pause admissions").add_argument("--reason", default="maintenance")
     commands.add_parser("resume", help="resume admissions")
     args = parser.parse_args()
@@ -31,17 +32,14 @@ def main():
                       agent_id=args.agent_id)
         elif args.action == "guide":
             print(Path(__file__).with_name("guide.md").read_text().strip())
+        elif args.action == "list":
+            control.listing(json_output=args.json, owner=args.owner)
+        elif args.action == "cancel":
+            control.cancel(args.target)
+        elif args.action == "pause":
+            control.pause(args.reason)
         else:
-            if args.action == "list":
-                control.listing(json_output=args.json, owner=args.owner)
-            else:
-                control.require_root()
-                if args.action == "cancel":
-                    control.cancel(args.target)
-                elif args.action == "pause":
-                    control.pause(args.reason)
-                else:
-                    control.resume()
+            control.resume()
     except (OSError, ValueError, RuntimeError) as error:
         print(f"agent-resources: {error}", file=sys.stderr)
         return 1
