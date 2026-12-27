@@ -1,15 +1,15 @@
 # Windows PowerShell 5.1. The installed task must work with Ubuntu completely stopped.
-param([ValidateSet('Install', 'Check')][string]$Mode)
+param([ValidateSet('Install', 'Check', 'Manual')][string]$Mode)
 $ErrorActionPreference = 'Stop'
 $homeDir = Join-Path $env:LOCALAPPDATA 'WslCompact'
 $success = Join-Path $homeDir 'last-success'
 $promptFile = Join-Path $homeDir 'last-prompt'
 $wsl = Join-Path $env:SystemRoot 'System32\wsl.exe'
 $app = 'WslCompact'
+$sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 $schedule = [TimeSpan]::Parse('03:23:00')
 
 function Install-Reminder {
-    $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
     $scriptPath = Join-Path $homeDir 'wsl-compact.ps1'
     $console = Join-Path $env:SystemRoot 'System32\conhost.exe'
     $shell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
@@ -48,6 +48,15 @@ function Install-Reminder {
     New-Item $key -Force | Out-Null
     Set-ItemProperty $key -Name DisplayName -Value 'WSL cleanup'
     Register-ScheduledTask -TaskName $app -Xml $xml -Force | Out-Null
+
+    $path = Join-Path ([Environment]::GetFolderPath('Programs')) 'Compact WSL.lnk'
+    $link = (New-Object -ComObject WScript.Shell).CreateShortcut($path)
+    $link.TargetPath = $console
+    $link.Arguments = "$launch -Mode Manual"
+    $link.WorkingDirectory = $homeDir
+    $link.IconLocation = "$env:SystemRoot\System32\cleanmgr.exe,0"
+    $link.Description = 'Ask before stopping Ubuntu and reclaiming disk space'
+    $link.Save()
 }
 
 function Test-UbuntuStopped {
@@ -56,6 +65,7 @@ function Test-UbuntuStopped {
 }
 
 function Get-CleanupPlan($Now, $LastSuccess, $LastPrompt, $Locked) {
+    if ($Mode -eq 'Manual') { return 'Remind' }
     $due = $Now.Date.AddDays(-[int]$Now.DayOfWeek).Add($schedule)
     if ($due -gt $Now) { $due = $due.AddDays(-7) }
     if ($LastSuccess -ge $due) { return 'Skip' }
@@ -146,9 +156,21 @@ function Invoke-Cleanup {
 
 if ($Mode -eq 'Install') {
     Install-Reminder
-} elseif ($Mode -eq 'Check') {
-    try { Invoke-Cleanup } catch {
+} elseif ($Mode) {
+    # Task Scheduler's IgnoreNew does not cover launches from Start.
+    $owner = $false
+    $mutex = [Threading.Mutex]::new($true, "Global\$app-$sid", [ref]$owner)
+    try {
+        if ($owner) {
+            Invoke-Cleanup
+        } elseif ($Mode -eq 'Manual') {
+            Show-CleanupToast 'Cleanup is already running or waiting for a click. Check your notifications.'
+        }
+    } catch {
         "$((Get-Date).ToString('o')) $_" | Add-Content -LiteralPath "$homeDir\errors.log"
         throw
+    } finally {
+        if ($owner) { $mutex.ReleaseMutex() }
+        $mutex.Dispose()
     }
 }

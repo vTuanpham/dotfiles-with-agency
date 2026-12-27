@@ -16,6 +16,11 @@ the Windows user who owns Ubuntu. Repeat after edits. This installs a local
 copy under `%LOCALAPPDATA%\WslCompact` so the scheduled task works while
 Ubuntu is stopped. Disable the `WslCompact` task in Task Scheduler to pause it.
 
+For manual cleanup, open **Start**, search for **Compact WSL** and select it.
+The shortcut always asks for confirmation, even after **Later** or a successful
+run. Manual and scheduled launches share one prompt and one cleanup at a time.
+A successful manual run counts toward the same weekly schedule.
+
 The weekly window is Sunday 03:23 to 03:28 local time. The task compacts
 automatically only if WSL reports Ubuntu stopped in that window. After a
 missed run or with Ubuntu running, Windows shows a **WSL cleanup** toast.

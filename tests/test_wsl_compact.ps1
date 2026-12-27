@@ -24,6 +24,11 @@ Assert-Plan Skip $monday $sunday
 Assert-Plan Skip $monday $null $monday.AddHours(-1)
 Assert-Plan Remind $monday $null $sunday
 Assert-Plan Skip $monday $null $null $true
+$Mode = 'Manual'
+Assert-Plan Remind $sunday
+Assert-Plan Remind $monday $sunday $monday
+$Mode = 'Check'
+Assert-Plan Skip $monday $sunday $monday
 $listExit = 1
 Assert-Plan Remind $sunday
 $listExit = 0
