@@ -66,46 +66,63 @@ function Get-CleanupPlan($Now, $LastSuccess, $LastPrompt, $Locked) {
     return 'Remind'
 }
 
-function Confirm-Compact {
-    Add-Type -AssemblyName PresentationFramework
-    $window = [Windows.Markup.XamlReader]::Parse(@'
-<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-    Title="WSL cleanup" WindowStyle="ToolWindow" ResizeMode="NoResize"
-    Width="364" SizeToContent="Height" ShowInTaskbar="False" ShowActivated="False"
-    Topmost="True" FontSize="14">
-  <StackPanel Margin="18,14,18,16">
-    <TextBlock FontWeight="SemiBold" FontSize="17">Free up disk space?</TextBlock>
-    <TextBlock TextWrapping="Wrap" Margin="0,6,0,16">Compacting stops Ubuntu and all its jobs. Save your work first.</TextBlock>
-    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-      <Button Name="Later" Padding="16,5" Margin="0,0,8,0">Later</Button>
-      <Button Name="Compact" Padding="16,5">Compact now</Button>
-    </StackPanel>
-  </StackPanel>
-</Window>
-'@)
-    $window.Add_Loaded({
-        $area = [Windows.SystemParameters]::WorkArea
-        $window.Left = $area.Right - $window.ActualWidth - 14
-        $window.Top = $area.Bottom - $window.ActualHeight - 14
-        Set-Content -LiteralPath $promptFile -Value (Get-Date -Format o)
-    })
-    $window.FindName('Later').Add_Click({ $window.Close() })
-    $window.FindName('Compact').Add_Click({ $window.Tag = $true; $window.Close() })
-    $timer = [Windows.Threading.DispatcherTimer]::new()
-    $timer.Interval = [TimeSpan]::FromMinutes(15)
-    $timer.Add_Tick({ $window.Close() })
-    $timer.Start()
-    [void][Windows.Application]::new().Run($window)
-    return $window.Tag -eq $true
-}
-
-function Show-Result($Text) {
+function Show-CleanupToast([string]$Result) {
     [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType=WindowsRuntime] | Out-Null
     [Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType=WindowsRuntime] | Out-Null
-    $xml = New-Object Windows.Data.Xml.Dom.XmlDocument
-    $xml.LoadXml("<toast><visual><binding template=""ToastGeneric""><text>$Text</text></binding></visual><audio silent=""true""/></toast>")
     $notifier = [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($app)
-    $notifier.Show([Windows.UI.Notifications.ToastNotification]::new($xml))
+    $xml = New-Object Windows.Data.Xml.Dom.XmlDocument
+    if ($Result) {
+        $xml.LoadXml("<toast><visual><binding template=""ToastGeneric""><text>$Result</text></binding></visual><audio silent=""true""/></toast>")
+        $notifier.Show([Windows.UI.Notifications.ToastNotification]::new($xml))
+        return
+    }
+
+    $xml.LoadXml(@'
+<toast scenario="reminder" launch="compact">
+  <visual><binding template="ToastGeneric">
+    <text>Click to compact Ubuntu</text>
+    <text>Compacting stops Ubuntu and all its jobs. Save your work first.</text>
+  </binding></visual>
+  <actions>
+    <action content="Compact now" activationType="foreground" arguments="compact"/>
+    <action content="Later" activationType="system" arguments="dismiss"/>
+  </actions>
+  <audio silent="true"/>
+</toast>
+'@)
+    $toast = [Windows.UI.Notifications.ToastNotification]::new($xml)
+    $toast.Tag = 'ubuntu'
+    $toast.Group = $app
+    $timeout = [TimeSpan]::FromMinutes(15)
+    $toast.ExpirationTime = [DateTimeOffset]::Now.Add($timeout)
+
+    # Windows PowerShell 5.1 cannot use Register-ObjectEvent with WinRT.
+    Add-Type -TypeDefinition @'
+using System.Threading.Tasks;
+public class ToastReply {
+    public readonly TaskCompletionSource<object> Result = new TaskCompletionSource<object>();
+    public void Reply(object sender, object args) { Result.TrySetResult(args); }
+}
+'@
+    $reply = [ToastReply]::new()
+    foreach ($name in 'Activated','Dismissed','Failed') {
+        $add = $toast.GetType().GetMethod("add_$name")
+        $handler = [Delegate]::CreateDelegate($add.GetParameters()[0].ParameterType, $reply, $reply.GetType().GetMethod('Reply'))
+        [void]$add.Invoke($toast, @($handler))
+    }
+    if ($null -ne $notifier.Setting -and $notifier.Setting -ne 'Enabled') {
+        throw "Windows notifications unavailable: $($notifier.Setting)"
+    }
+    $notifier.Show($toast)
+    try {
+        Set-Content -LiteralPath $promptFile -Value (Get-Date -Format o)
+        if (!$reply.Result.Task.Wait($timeout)) { return $false }
+        $eventArgs = $reply.Result.Task.Result
+        if ($eventArgs.ErrorCode) { throw $eventArgs.ErrorCode }
+        return $eventArgs -is [Windows.UI.Notifications.ToastActivatedEventArgs, Windows.UI.Notifications, ContentType=WindowsRuntime] -and $eventArgs.Arguments -ceq 'compact'
+    } finally {
+        $notifier.Hide($toast)
+    }
 }
 
 function Invoke-Cleanup {
@@ -115,16 +132,16 @@ function Invoke-Cleanup {
         Where-Object SessionId -eq (Get-Process -Id $PID).SessionId
     $plan = Get-CleanupPlan (Get-Date) $last $prompt $locked
     if ($plan -eq 'Skip') { return }
-    if ($plan -eq 'Remind' -and !(Confirm-Compact)) { return }
+    if ($plan -eq 'Remind' -and !(Show-CleanupToast)) { return }
 
     "Started $plan at $(Get-Date -Format o)" | Set-Content -LiteralPath "$homeDir\last-run.log"
     & $wsl --manage Ubuntu --compact *>> "$homeDir\last-run.log"
     if ($LASTEXITCODE -ne 0) {
-        Show-Result 'Ubuntu compaction failed. Check the WslCompact log in LocalAppData.'
+        Show-CleanupToast 'Ubuntu compaction failed. Check the WslCompact log in LocalAppData.'
         throw "Compact exited $LASTEXITCODE"
     }
     Set-Content -LiteralPath $success -Value (Get-Date -Format o)
-    Show-Result 'Ubuntu disk compacted. You can reopen your terminal.'
+    Show-CleanupToast 'Ubuntu disk compacted. You can reopen your terminal.'
 }
 
 if ($Mode -eq 'Install') {

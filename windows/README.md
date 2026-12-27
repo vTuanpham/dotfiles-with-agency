@@ -18,14 +18,15 @@ Ubuntu is stopped. Disable the `WslCompact` task in Task Scheduler to pause it.
 
 The weekly window is Sunday 03:23 to 03:28 local time. The task compacts
 automatically only if WSL reports Ubuntu stopped in that window. After a
-missed run or with Ubuntu running, a small Windows popup offers **Compact now**
-or **Later**. **Compact now stops Ubuntu and its jobs immediately.** Save
-your work and wait for completion before reopening Ubuntu.
+missed run or with Ubuntu running, Windows shows a **WSL cleanup** toast.
+**Clicking the toast body or Compact now stops Ubuntu and its jobs immediately.**
+Save your work first and wait for completion before reopening Ubuntu.
 
 Windows checks daily at 03:23 and 30 seconds after sign-in, unlock or resume.
 It allows missed starts and runs on battery without waking the laptop.
-Later, closing the popup or waiting 15 minutes defers the reminder until
-the next day. The task records `last-prompt`, `last-run.log`, `last-success`
+Allow Windows notifications for WSL cleanup. The task listens for a click
+for up to 15 minutes. **Later** or expiry defers the reminder until the next
+day. The task records `last-prompt`, `last-run.log`, `last-success`
 and any `errors.log` in its local folder. A successful run covers the current
 week until the next Sunday window. [Linux cache pruning](../systemd/README.md#startup-and-timers)
 is independent.

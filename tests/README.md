@@ -24,6 +24,10 @@ nvim --headless -u NONE -i NONE -l tests/test_nvim_clipboard.lua # clipboard int
 
 On a local Windows checkout, run `powershell.exe -NoProfile -File .\tests\test_wsl_compact.ps1`
 to check the weekly window, catch-up and stopped-distro guard with a fake WSL command.
+Test toast actions only in an isolated copy with a separate task name and state
+folder. Replace the compact command with `wsl.exe --version` before installation.
+The toast body and **Compact now** should each write a success record in a fresh
+run. **Later** and expiry should leave only the prompt record.
 
 `tests/check_public.py` is the check itself, run by the pre-commit and commit-msg hooks (`.githooks/`, enabled
 with `./install.sh --apply githooks`) and by hand as `python3 tests/check_public.py`.
