@@ -19,13 +19,21 @@ Ubuntu is stopped. Disable the `WslCompact` task in Task Scheduler to pause it.
 For manual cleanup, open **Start**, search for **Compact WSL** and select it.
 The shortcut opens a Windows confirmation window without starting WSL or
 waiting for notifications. **Cancel** is the default. **Compact now** stops
-Ubuntu and its jobs. Wait for the completion dialog before reopening Ubuntu.
+Ubuntu and its jobs. Ubuntu terminals can disappear during cleanup.
 You can use the shortcut even when a scheduled reminder is pending.
 A successful run also satisfies that reminder.
 
-The weekly window is Sunday 03:23 to 03:28 local time. The task compacts
-automatically only if WSL reports Ubuntu stopped in that window. After a
-missed run or with Ubuntu running, Windows shows a **WSL cleanup** toast.
+The window shows elapsed time, disk size, drive space and a timestamped
+activity log. The moving bar means the command is running. WSL provides
+no percentage or time estimate. Windows may report no change in disk size
+until the end. The free space figure includes other activity on the drive.
+Closing the window during a run minimizes it. Wait for **Ubuntu is ready
+to reopen** before starting Ubuntu again. On failure, use **Open log**
+to inspect the command output and exit code.
+
+On Sundays between 03:23 and 03:28 local time, the task runs automatically
+in a minimized window only if WSL reports Ubuntu stopped. After a missed
+run or with Ubuntu running, Windows shows a **WSL cleanup** toast.
 **Clicking the toast body or Compact now stops Ubuntu and its jobs immediately.**
 Save your work first and wait for completion before reopening Ubuntu.
 

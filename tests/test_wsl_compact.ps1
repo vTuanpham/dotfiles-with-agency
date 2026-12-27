@@ -1,4 +1,4 @@
-# Windows PowerShell 5.1. No registration, actual WSL commands or UI.
+# Windows PowerShell 5.1. No registration or WSL commands. The test window starts minimized.
 . "$PSScriptRoot\..\windows\wsl-compact.ps1"
 $wsl = 'Get-TestDistro'
 function Get-TestDistro {
@@ -32,19 +32,46 @@ foreach ($row in '* Ubuntu Running 2','Ubuntu-Dev Stopped 2','Ubuntu Stopped 1',
     Assert-Plan Skip $sunday $null $null $true
 }
 
+# Exercise the actual timer, redirected output, log and success marker with a harmless process.
+$homeDir = (New-Item -ItemType Directory -Path (Join-Path $env:TEMP ([guid]::NewGuid()))).FullName
+$success = Join-Path $homeDir 'last-success'
+$wsl = 'NoSuchWslCommand'
+function Get-DiskInfo { return $null }
+function Start-Compact {
+    $info = [Diagnostics.ProcessStartInfo]::new($env:ComSpec, "/d /u /c echo Sample output & exit $testExit")
+    $info.UseShellExecute = $false
+    $info.CreateNoWindow = $true
+    $info.RedirectStandardOutput = $info.RedirectStandardError = $true
+    $info.StandardOutputEncoding = $info.StandardErrorEncoding = [Text.Encoding]::Unicode
+    return [Diagnostics.Process]::Start($info)
+}
+try {
+    $testExit = 0
+    Show-CompactWindow 'Compact'
+    $marker = Get-Content $success -Raw
+    $log = Get-Content "$homeDir\last-run.log" -Raw -Encoding UTF8
+    if ($log -notmatch 'Sample output' -or $log -notmatch 'Safe to reopen') { throw 'Missing completion log' }
+    $testExit = 7
+    try {
+        Show-CompactWindow 'Compact'
+        throw 'Expected failure'
+    } catch {
+        if ($_.Exception.Message -notmatch 'exited with code 7') { throw }
+    }
+    if ((Get-Content $success -Raw) -ne $marker) { throw 'Failure replaced success' }
+} finally {
+    Remove-Item -LiteralPath $homeDir -Recurse
+}
+
 # The shortcut must work without a running distro, a WSL binary or a toast.
 $app = "WslCompactTest-$PID"
-$wsl = 'NoSuchWslCommand'
 $Mode = 'Manual'
 $script:actions = @()
 function Show-CleanupToast { throw 'Manual mode requested a notification' }
-function Confirm-ManualCleanup { $script:actions += 'confirm'; return $answer }
-function Invoke-Compact($plan) { $script:actions += $plan }
-$answer = $false
-if ((Invoke-Cleanup) -or ($actions -join ',') -ne 'confirm') { throw 'Cancel failed' }
-$answer = $true
+function Show-CompactWindow($plan) { $script:actions += $plan }
 [void](Invoke-Cleanup)
-if (($actions -join ',') -ne 'confirm,confirm,Manual') { throw 'Expected one confirmed manual run' }
+if (($actions -join ',') -ne 'Manual') { throw 'Expected a manual confirmation window' }
+if ((Format-Size 1GB) -ne ('{0:N1} GiB' -f 1)) { throw 'Unexpected disk units' }
 
 # Simulate a successful manual run while the scheduled toast is pending.
 $Mode = 'Check'
@@ -54,7 +81,7 @@ function Get-CleanupPlan { return 'Remind' }
 function Show-CleanupToast { Set-Content -LiteralPath $success -Value 'done'; return $true }
 try {
     [void](Invoke-Cleanup)
-    if (!(Test-Path $success) -or $actions.Count -ne 3) { throw 'Stale reminder ran again' }
+    if (!(Test-Path $success) -or $actions.Count -ne 1) { throw 'Stale reminder ran again' }
 } finally {
     Remove-Item -LiteralPath $success -ErrorAction SilentlyContinue
 }

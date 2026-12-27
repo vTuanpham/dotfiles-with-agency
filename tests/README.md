@@ -23,11 +23,13 @@ nvim --headless -u NONE -i NONE -l tests/test_nvim_clipboard.lua # clipboard int
 ```
 
 On a local Windows checkout, run `powershell.exe -NoProfile -File .\tests\test_wsl_compact.ps1`
-to check the weekly window, catch-up and stopped-distro guard with a fake WSL command.
+to check scheduling and the stopped-distro guard. Two minimized test windows
+use a harmless process to check output, success and failure handling.
 Test Windows UI only in an isolated copy with a separate task name, Start
-shortcut and state folder. Replace the compact command with `wsl.exe --version`
-before installation. Check that Start opens a confirmation window even while a
-scheduled toast is waiting. **Cancel** must leave the run log untouched.
+shortcut and state folder. In `Start-Compact`, replace the native arguments
+with `--version` before installation. Check that Start opens a confirmation
+window even while a scheduled toast is waiting. **Cancel** must leave the run
+log untouched.
 Confirm a test run, then verify that the earlier reminder cannot run it again.
 Test the scheduled toast body, **Compact now**, **Later** and expiry separately.
 

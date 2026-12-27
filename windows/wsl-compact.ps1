@@ -134,31 +134,244 @@ public class ToastReply {
     }
 }
 
-function Confirm-ManualCleanup {
+function Start-Compact {
+    $start = [Diagnostics.ProcessStartInfo]::new($wsl, '--manage Ubuntu --compact')
+    $start.UseShellExecute = $false
+    $start.CreateNoWindow = $true
+    $start.RedirectStandardOutput = $true
+    $start.RedirectStandardError = $true
+    # wsl.exe writes UTF-16LE to redirected pipes.
+    $start.StandardOutputEncoding = $start.StandardErrorEncoding = [Text.Encoding]::Unicode
+    return [Diagnostics.Process]::Start($start)
+}
+
+function Get-DiskInfo {
+    $distro = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss\*' -ErrorAction SilentlyContinue |
+        Where-Object DistributionName -eq 'Ubuntu'
+    if (!$distro.BasePath) { return }
+    $base = $distro.BasePath -replace '^\\\\\?\\',''
+    $name = if ($distro.VhdFileName) { $distro.VhdFileName } else { 'ext4.vhdx' }
+    return [IO.FileInfo]::new((Join-Path $base $name))
+}
+
+function Format-Size($bytes) {
+    return '{0:N1} GiB' -f ($bytes / 1GB)
+}
+
+function Show-CompactWindow($plan) {
     Add-Type -AssemblyName PresentationFramework
     $window = [Windows.Markup.XamlReader]::Parse(@'
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-    Title="Compact WSL" WindowStartupLocation="CenterScreen" Topmost="True"
-    ResizeMode="NoResize" SizeToContent="Height" Width="400" FontSize="14">
-  <StackPanel Margin="20,16">
-    <TextBlock FontSize="18" FontWeight="SemiBold">Compact Ubuntu's disk?</TextBlock>
-    <TextBlock Margin="0,8,0,18" TextWrapping="Wrap">This stops Ubuntu and all running jobs. Save your work first. Wait for completion before reopening Ubuntu.</TextBlock>
-    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-      <Button IsCancel="True" IsDefault="True" Padding="16,6" Margin="0,0,8,0">Cancel</Button>
-      <Button Name="Compact" Padding="16,6">Compact now</Button>
-    </StackPanel>
+    Title="Compact WSL" WindowStartupLocation="CenterScreen" ResizeMode="CanMinimize"
+    SizeToContent="Height" Width="526" FontFamily="Segoe UI" FontSize="14"
+    Background="#F6F8FB" Foreground="#182B40">
+  <Window.TaskbarItemInfo><TaskbarItemInfo/></Window.TaskbarItemInfo>
+  <Window.Resources>
+    <Style TargetType="Button">
+      <Setter Property="Background" Value="#E3EAF1"/>
+      <Setter Property="Foreground" Value="#243C54"/>
+      <Setter Property="Padding" Value="17,8"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}" CornerRadius="5">
+              <ContentPresenter HorizontalAlignment="Center" RecognizesAccessKey="True"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True"><Setter Property="Opacity" Value="0.82"/></Trigger>
+              <Trigger Property="IsPressed" Value="True"><Setter Property="Opacity" Value="0.65"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+  </Window.Resources>
+  <StackPanel Margin="24,20,24,20">
+    <DockPanel LastChildFill="False">
+      <Path Stroke="#08796F" StrokeThickness="1.7" StrokeLineJoin="Round" VerticalAlignment="Center"
+            Data="M1,5 A11,4 0 1 0 23,5 A11,4 0 1 0 1,5 M1,5 V19 C1,25 23,25 23,19 V5 M1,12 C1,18 23,18 23,12"/>
+      <TextBlock Margin="10,0" VerticalAlignment="Center" FontWeight="SemiBold">Ubuntu  /  WSL 2</TextBlock>
+      <TextBlock Name="State" DockPanel.Dock="Right" VerticalAlignment="Center" FontSize="12"
+                 FontWeight="SemiBold" Foreground="#08796F">READY</TextBlock>
+    </DockPanel>
+    <TextBlock Name="TitleText" Margin="0,15,0,5" FontSize="23" FontWeight="SemiBold">Compact Ubuntu's disk?</TextBlock>
+    <TextBlock Name="Hint" Foreground="#465A70" TextWrapping="Wrap" MinHeight="44" LineHeight="21">Save your work first. Ubuntu and its jobs will stop. Terminals may close, and cleanup can take tens of minutes.</TextBlock>
+    <ProgressBar Name="Bar" Margin="0,14,0,14" Height="7" BorderThickness="0" Background="#DBE5EF"
+                 Foreground="#07887C" AutomationProperties.Name="Compaction progress"/>
+    <UniformGrid Columns="3">
+      <StackPanel>
+        <TextBlock Foreground="#596F84" FontSize="12">Virtual disk</TextBlock>
+        <TextBlock Name="Size" FontWeight="SemiBold" FontSize="18">Unavailable</TextBlock>
+      </StackPanel>
+      <StackPanel>
+        <TextBlock Name="FreeLabel" Foreground="#596F84" FontSize="12">Drive space free</TextBlock>
+        <TextBlock Name="Free" FontWeight="SemiBold" FontSize="18">Unavailable</TextBlock>
+      </StackPanel>
+      <StackPanel>
+        <TextBlock Foreground="#596F84" FontSize="12">Elapsed</TextBlock>
+        <TextBlock Name="Elapsed" FontWeight="SemiBold" FontSize="18">00:00:00</TextBlock>
+      </StackPanel>
+    </UniformGrid>
+    <Border Margin="0,17,0,18" Background="#15273A" CornerRadius="7" Padding="13,11">
+      <StackPanel>
+        <TextBlock FontSize="12" Foreground="#83DFCF" FontWeight="SemiBold" Margin="0,0,0,6">ACTIVITY</TextBlock>
+        <TextBox Name="Log" FontFamily="Consolas" FontSize="13" Background="Transparent" Foreground="#E2ECF7"
+            BorderThickness="0" Padding="0" IsReadOnly="True" TextWrapping="Wrap" Height="96"
+            VerticalScrollBarVisibility="Auto" AutomationProperties.Name="Activity log"/>
+      </StackPanel>
+    </Border>
+    <DockPanel LastChildFill="False">
+      <Button Name="OpenLog" Background="Transparent" Foreground="#086E6A" Padding="1,8" Visibility="Hidden">Open log</Button>
+      <Button Name="Action" DockPanel.Dock="Right" Background="#08796F" Foreground="White">Compact now</Button>
+      <Button Name="Cancel" DockPanel.Dock="Right" IsDefault="True" IsCancel="True" Margin="0,0,10,0">Cancel</Button>
+    </DockPanel>
   </StackPanel>
 </Window>
 '@)
-    $window.FindName('Compact').Add_Click({ $window.DialogResult = $true })
-    return $window.ShowDialog() -eq $true
-}
+    $ui = @{}
+    foreach ($name in 'TitleText','Hint','Bar','State','Log','Size','FreeLabel','Free','Elapsed','Action','Cancel','OpenLog') {
+        $ui[$name] = $window.FindName($name)
+    }
+    $logPath = Join-Path $homeDir 'last-run.log'
+    $run = @{ Clock = [Diagnostics.Stopwatch]::new(); NextReport = 60; Finished = $false }
+    $timer = [Windows.Threading.DispatcherTimer]::new()
+    $timer.Interval = [TimeSpan]::FromSeconds(1)
 
-function Invoke-Compact($plan) {
-    "Started $plan at $(Get-Date -Format o)" | Set-Content -LiteralPath "$homeDir\last-run.log"
-    & $wsl --manage Ubuntu --compact *>> "$homeDir\last-run.log"
-    if ($LASTEXITCODE -ne 0) { throw "Compact exited $LASTEXITCODE" }
-    Set-Content -LiteralPath $success -Value (Get-Date -Format o)
+    function Write-Activity($text) {
+        $line = "{0:HH:mm:ss}  {1}" -f (Get-Date), $text
+        if ($ui.Log.Text.Length) { $ui.Log.AppendText("`r`n") }
+        $ui.Log.AppendText($line)
+        $ui.Log.ScrollToEnd()
+        if ($ui.OpenLog.Visibility -eq 'Visible') {
+            try { [IO.File]::AppendAllText($logPath, "$line`r`n") }
+            catch { $ui.OpenLog.Visibility = 'Hidden' }
+        }
+    }
+
+    function Update-Meters {
+        $ui.Elapsed.Text = $run.Clock.Elapsed.ToString('hh\:mm\:ss')
+        # Windows can lock the VHDX during compaction. Measurements are optional.
+        if (!$run.Disk) { return }
+        try {
+            $ui.Free.Text = Format-Size $run.Drive.AvailableFreeSpace
+            $run.Disk.Refresh()
+            if ($run.Disk.Exists) {
+                $run.Bytes = $run.Disk.Length
+                $ui.Size.Text = Format-Size $run.Bytes
+            }
+        } catch { $run.Bytes = $null }
+    }
+
+    function Finish-Run($problem) {
+        $timer.Stop()
+        $run.Clock.Stop()
+        $run.Finished = $true
+        Update-Meters
+        $ui.Bar.IsIndeterminate = $false
+        $ui.Bar.Value = 100
+        $window.TaskbarItemInfo.ProgressState = 'None'
+        $ui.Action.Content = 'Close'
+        $ui.Action.IsDefault = $true
+        if ($problem) {
+            $run.Error = $problem
+            $ui.State.Text = 'FAILED'
+            $ui.State.Foreground = $ui.Bar.Foreground = '#B23B38'
+            $ui.TitleText.Text = 'Compaction failed'
+            $ui.Hint.Text = 'WSL did not confirm completion. Review the activity below before trying again.'
+            Write-Activity $problem
+        } else {
+            $ui.State.Text = 'COMPLETE'
+            $ui.TitleText.Text = 'Ubuntu is ready to reopen'
+            $ui.Hint.Text = 'Compaction finished successfully. You can open your terminal again.'
+            if ($run.Bytes -and $run.Before -gt $run.Bytes) {
+                $ui.Hint.Text = "Virtual disk reduced by $(Format-Size ($run.Before - $run.Bytes)). You can open your terminal again."
+            }
+            Write-Activity "Finished in $($ui.Elapsed.Text). Safe to reopen Ubuntu."
+            try { Set-Content -LiteralPath $success -Value (Get-Date -Format o) }
+            catch { Write-Activity 'Could not save the schedule marker.' }
+        }
+        if ($run.Process) { $run.Process.Dispose() }
+        if ($plan -eq 'Compact') { $window.Close() }
+        elseif ($window.WindowState -eq 'Minimized') { $window.WindowState = 'Normal' }
+    }
+
+    $timer.Add_Tick({
+        Update-Meters
+        if (!$run.Process.HasExited) {
+            if ($run.Clock.Elapsed.TotalSeconds -ge $run.NextReport) {
+                Write-Activity "Still running. Free space: $($ui.Free.Text)"
+                $run.NextReport = $run.Clock.Elapsed.TotalSeconds + 60
+            }
+            return
+        }
+        $exitCode = $run.Process.ExitCode
+        foreach ($stream in $run.Stdout,$run.Stderr) {
+            if ($stream.IsFaulted) { Write-Activity 'Could not read WSL output.'; continue }
+            foreach ($line in $stream.Result -split '[\r\n]+') {
+                if ($line.Trim()) { Write-Activity $line.Trim() }
+            }
+        }
+        if ($exitCode -ne 0) { Finish-Run "WSL exited with code $exitCode." }
+        else { Finish-Run }
+    })
+
+    $begin = {
+        if ($run.Finished) { $window.Close(); return }
+        if ($run.Clock.IsRunning) { $window.WindowState = 'Minimized'; return }
+        $ui.Cancel.IsCancel = $ui.Cancel.IsDefault = $false
+        $ui.Cancel.Visibility = 'Collapsed'
+        $ui.Action.Content = 'Minimize'
+        $ui.TitleText.Text = 'Compacting Ubuntu'
+        $ui.State.Text = 'RUNNING'
+        $ui.Hint.Text = 'It is normal for Ubuntu terminals to close. Wait for completion before reopening Ubuntu. You can minimize this window.'
+        $ui.Bar.IsIndeterminate = $true
+        $window.TaskbarItemInfo.ProgressState = 'Indeterminate'
+        $run.Clock.Start()
+        Update-Meters
+        $run.Before = $run.Bytes
+        $ui.Log.Clear()
+        try {
+            [IO.File]::WriteAllText($logPath, '')
+            $ui.OpenLog.Visibility = 'Visible'
+            $run.Process = Start-Compact
+            $run.Stdout = $run.Process.StandardOutput.ReadToEndAsync()
+            $run.Stderr = $run.Process.StandardError.ReadToEndAsync()
+            Write-Activity "Started WSL compaction ($plan)."
+            Write-Activity "Virtual disk: $($ui.Size.Text)   Free: $($ui.Free.Text)"
+            $timer.Start()
+        } catch { Finish-Run $_.Exception.Message }
+    }
+
+    $window.Add_Closing({
+        if ($run.Clock.IsRunning) {
+            $_.Cancel = $true
+            $window.WindowState = 'Minimized'
+        }
+    })
+    $ui.OpenLog.Add_Click({ Start-Process "$env:SystemRoot\System32\notepad.exe" -ArgumentList ('"{0}"' -f $logPath) })
+    try {
+        $run.Disk = Get-DiskInfo
+        if ($run.Disk) {
+            $run.Drive = [IO.DriveInfo]::new($run.Disk.Directory.Root.Name)
+            $ui.FreeLabel.Text = "Free on $($run.Drive.Name.TrimEnd('\'))"
+        }
+    } catch { $run.Disk = $null }
+    Update-Meters
+    $last = Get-Item -LiteralPath $success -ErrorAction SilentlyContinue
+    if ($last) { Write-Activity ('Last completed {0:MMM d, HH:mm}' -f $last.LastWriteTime) }
+    if ($plan -eq 'Manual') {
+        Write-Activity 'Waiting for confirmation.'
+    } else {
+        if ($plan -eq 'Compact') { $window.WindowState = 'Minimized' }
+        $window.Add_Loaded($begin)
+    }
+    $ui.Action.Add_Click($begin)
+    [void]$window.ShowDialog()
+    if ($run.Error) {
+        if ($plan -eq 'Compact') { throw $run.Error }
+        $script:failure = $run.Error
+    }
 }
 
 function Invoke-Cleanup {
@@ -182,13 +395,11 @@ function Invoke-Cleanup {
             if ($Mode -eq 'Manual') { return 'Compact WSL is already open or running.' }
             return
         }
-        if ($Mode -eq 'Manual') {
-            if (!(Confirm-ManualCleanup)) { return }
-        } elseif ((Get-Item -LiteralPath $success -ErrorAction SilentlyContinue).LastWriteTime -ne $last) {
+        if ($Mode -eq 'Check' -and (Get-Item -LiteralPath $success -ErrorAction SilentlyContinue).LastWriteTime -ne $last) {
             return # A manual run finished while this reminder was waiting.
         }
-        Invoke-Compact $plan
-        return 'Ubuntu disk compacted. You can reopen your terminal.'
+        Show-CompactWindow $plan
+        if ($plan -eq 'Compact') { return 'Ubuntu disk compacted. You can reopen your terminal.' }
     } finally {
         if ($owner) { $mutex.ReleaseMutex() }
         $mutex.Dispose()
@@ -203,9 +414,9 @@ if ($Mode -eq 'Install') {
         $message = Invoke-Cleanup
     } catch {
         $failure = $_
-        "$((Get-Date).ToString('o')) $_" | Add-Content -LiteralPath "$homeDir\errors.log"
         $message = "Cleanup failed. See $homeDir\errors.log"
     }
+    if ($failure) { "$((Get-Date).ToString('o')) $failure" | Add-Content -LiteralPath "$homeDir\errors.log" }
     if ($message) {
         if ($Mode -eq 'Manual') {
             Add-Type -AssemblyName PresentationFramework
