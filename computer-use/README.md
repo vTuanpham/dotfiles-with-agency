@@ -20,27 +20,32 @@ installed build.
 
 ## Updating Windows
 
-Check `cua-driver update --json` for the current stable release. Once desktop
-tasks and recordings have finished, run the [provider installer](https://cua.ai/driver/install.ps1)
-in Windows PowerShell. These options preserve client registrations and PATH
-and skip the interactive pointer test. The installer refreshes the
+Check `cua-driver update --json` and the provider's [release tags](https://github.com/trycua/cua/releases?q=cua-driver-rs-v).
+The updater can lag newly published Windows packages. Once desktop tasks and
+recordings have finished, run the [provider installer](https://cua.ai/driver/install.ps1)
+in Windows PowerShell. The installer refreshes the
 [logon task](../systemd/README.md#startup-and-timers) and stops the old daemon.
 
 ```powershell
 $installer = Invoke-RestMethod https://cua.ai/driver/install.ps1
-& ([scriptblock]::Create($installer)) -Channel stable -NoConnect -NoTest -NoPathUpdate
+& ([scriptblock]::Create($installer)) -Channel stable -NoPathUpdate
 ```
 
 If `cua-driver status` reports a stopped daemon, run `cua-driver autostart kick`.
 From WSL, check `cua-driver status`, `cua-driver doctor` and `cua-driver update --json`.
-The [0.86.0 Windows build](https://github.com/trycua/cua/releases/tag/cua-driver-rs-v0.86.0)
-uses the same executable path across upgrades.
+To select a specific published build, replace `-Channel stable` with
+`-Release 0.87.0` for [Windows 0.87.0](https://github.com/trycua/cua/releases/tag/cua-driver-rs-v0.87.0).
+The executable path stays the same across upgrades.
 
 ## Visible pointer
 
-The daemon displays a separate pointer by default. These [provider settings](https://cua.ai/docs/cua-driver/guides/operate#choose-your-cursor)
-keep movements proportional to distance and target size, limit rotation and
-mark clicks. New sessions inherit the saved motion settings.
+Use `cua-driver config show` to check the running daemon. Windows 0.87.0
+exposes `agent_cursor.enabled` and `cursor.badges`. Keep the pointer enabled
+and badges minimal. Physical pointer input requires explicit permission.
+
+Only use the [motion settings](https://cua.ai/docs/cua-driver/guides/operate#choose-your-cursor)
+below on builds that list them, such as Windows 0.86.0. Windows 0.87.0
+does not expose these controls.
 
 ```sh
 cua-driver config set cursor.motion.style adaptive
@@ -49,9 +54,6 @@ cua-driver config set cursor.rotate lean
 cua-driver config set cursor.motion.effects.ripple true
 ```
 
-Use `cua-driver config show` to check the saved values. Keep badges minimal and
-honor reduced motion. Physical pointer input requires explicit permission.
-
 ## Fast mode and foreground fallback
 
 Cua's [experimental fast path](https://cua.ai/docs/cua-driver/reference/mcp-tools/batch-recording-and-settings)
@@ -59,7 +61,8 @@ checks cached targets and can return smaller updates. Read the window again on
 `target_changed`. Keep explicit observation and verification. Set
 `include_screenshot: false` on every controls-only read.
 
-`cua-driver set_config '{"fast_path":"on"}'` sets the running daemon.
+Check `cua-driver describe set_config` first. Windows 0.87.0 does not list
+`fast_path`. On builds that do, `cua-driver set_config '{"fast_path":"on"}'` sets the running daemon.
 `setx.exe CUA_DRIVER_FAST_PATH on` sets the Windows user default for future
 starts. Use `off` in both commands to disable it.
 

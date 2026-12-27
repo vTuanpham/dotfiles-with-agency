@@ -17,9 +17,11 @@ copy under `%LOCALAPPDATA%\WslCompact` so the scheduled task works while
 Ubuntu is stopped. Disable the `WslCompact` task in Task Scheduler to pause it.
 
 For manual cleanup, open **Start**, search for **Compact WSL** and select it.
-The shortcut always asks for confirmation, even after **Later** or a successful
-run. Manual and scheduled launches share one prompt and one cleanup at a time.
-A successful manual run counts toward the same weekly schedule.
+The shortcut opens a Windows confirmation window without starting WSL or
+waiting for notifications. **Cancel** is the default. **Compact now** stops
+Ubuntu and its jobs. Wait for the completion dialog before reopening Ubuntu.
+You can use the shortcut even when a scheduled reminder is pending.
+A successful run also satisfies that reminder.
 
 The weekly window is Sunday 03:23 to 03:28 local time. The task compacts
 automatically only if WSL reports Ubuntu stopped in that window. After a

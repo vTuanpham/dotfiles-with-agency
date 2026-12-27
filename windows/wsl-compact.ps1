@@ -65,7 +65,6 @@ function Test-UbuntuStopped {
 }
 
 function Get-CleanupPlan($Now, $LastSuccess, $LastPrompt, $Locked) {
-    if ($Mode -eq 'Manual') { return 'Remind' }
     $due = $Now.Date.AddDays(-[int]$Now.DayOfWeek).Add($schedule)
     if ($due -gt $Now) { $due = $due.AddDays(-7) }
     if ($LastSuccess -ge $due) { return 'Skip' }
@@ -135,42 +134,85 @@ public class ToastReply {
     }
 }
 
-function Invoke-Cleanup {
-    $last = (Get-Item -LiteralPath $success -ErrorAction SilentlyContinue).LastWriteTime
-    $prompt = (Get-Item -LiteralPath $promptFile -ErrorAction SilentlyContinue).LastWriteTime
-    $locked = Get-Process LogonUI -ErrorAction SilentlyContinue |
-        Where-Object SessionId -eq (Get-Process -Id $PID).SessionId
-    $plan = Get-CleanupPlan (Get-Date) $last $prompt $locked
-    if ($plan -eq 'Skip') { return }
-    if ($plan -eq 'Remind' -and !(Show-CleanupToast)) { return }
+function Confirm-ManualCleanup {
+    Add-Type -AssemblyName PresentationFramework
+    $window = [Windows.Markup.XamlReader]::Parse(@'
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    Title="Compact WSL" WindowStartupLocation="CenterScreen" Topmost="True"
+    ResizeMode="NoResize" SizeToContent="Height" Width="400" FontSize="14">
+  <StackPanel Margin="20,16">
+    <TextBlock FontSize="18" FontWeight="SemiBold">Compact Ubuntu's disk?</TextBlock>
+    <TextBlock Margin="0,8,0,18" TextWrapping="Wrap">This stops Ubuntu and all running jobs. Save your work first. Wait for completion before reopening Ubuntu.</TextBlock>
+    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+      <Button IsCancel="True" IsDefault="True" Padding="16,6" Margin="0,0,8,0">Cancel</Button>
+      <Button Name="Compact" Padding="16,6">Compact now</Button>
+    </StackPanel>
+  </StackPanel>
+</Window>
+'@)
+    $window.FindName('Compact').Add_Click({ $window.DialogResult = $true })
+    return $window.ShowDialog() -eq $true
+}
 
+function Invoke-Compact($plan) {
     "Started $plan at $(Get-Date -Format o)" | Set-Content -LiteralPath "$homeDir\last-run.log"
     & $wsl --manage Ubuntu --compact *>> "$homeDir\last-run.log"
-    if ($LASTEXITCODE -ne 0) {
-        Show-CleanupToast 'Ubuntu compaction failed. Check the WslCompact log in LocalAppData.'
-        throw "Compact exited $LASTEXITCODE"
-    }
+    if ($LASTEXITCODE -ne 0) { throw "Compact exited $LASTEXITCODE" }
     Set-Content -LiteralPath $success -Value (Get-Date -Format o)
-    Show-CleanupToast 'Ubuntu disk compacted. You can reopen your terminal.'
+}
+
+function Invoke-Cleanup {
+    $plan = 'Manual'
+    if ($Mode -eq 'Check') {
+        $last = (Get-Item -LiteralPath $success -ErrorAction SilentlyContinue).LastWriteTime
+        $prompt = (Get-Item -LiteralPath $promptFile -ErrorAction SilentlyContinue).LastWriteTime
+        $locked = Get-Process LogonUI -ErrorAction SilentlyContinue |
+            Where-Object SessionId -eq (Get-Process -Id $PID).SessionId
+        $plan = Get-CleanupPlan (Get-Date) $last $prompt $locked
+        if ($plan -eq 'Skip') { return }
+        # An unseen scheduled toast must never block a launch from Start.
+        if ($plan -eq 'Remind' -and !(Show-CleanupToast)) { return }
+    }
+
+    # Task Scheduler's IgnoreNew does not cover launches from Start.
+    $owner = $false
+    $mutex = [Threading.Mutex]::new($true, "Global\$app-$sid", [ref]$owner)
+    try {
+        if (!$owner) {
+            if ($Mode -eq 'Manual') { return 'Compact WSL is already open or running.' }
+            return
+        }
+        if ($Mode -eq 'Manual') {
+            if (!(Confirm-ManualCleanup)) { return }
+        } elseif ((Get-Item -LiteralPath $success -ErrorAction SilentlyContinue).LastWriteTime -ne $last) {
+            return # A manual run finished while this reminder was waiting.
+        }
+        Invoke-Compact $plan
+        return 'Ubuntu disk compacted. You can reopen your terminal.'
+    } finally {
+        if ($owner) { $mutex.ReleaseMutex() }
+        $mutex.Dispose()
+    }
 }
 
 if ($Mode -eq 'Install') {
     Install-Reminder
 } elseif ($Mode) {
-    # Task Scheduler's IgnoreNew does not cover launches from Start.
-    $owner = $false
-    $mutex = [Threading.Mutex]::new($true, "Global\$app-$sid", [ref]$owner)
+    $failure = $null
     try {
-        if ($owner) {
-            Invoke-Cleanup
-        } elseif ($Mode -eq 'Manual') {
-            Show-CleanupToast 'Cleanup is already running or waiting for a click. Check your notifications.'
-        }
+        $message = Invoke-Cleanup
     } catch {
+        $failure = $_
         "$((Get-Date).ToString('o')) $_" | Add-Content -LiteralPath "$homeDir\errors.log"
-        throw
-    } finally {
-        if ($owner) { $mutex.ReleaseMutex() }
-        $mutex.Dispose()
+        $message = "Cleanup failed. See $homeDir\errors.log"
     }
+    if ($message) {
+        if ($Mode -eq 'Manual') {
+            Add-Type -AssemblyName PresentationFramework
+            [void][Windows.MessageBox]::Show($message, 'Compact WSL')
+        } else {
+            Show-CleanupToast $message
+        }
+    }
+    if ($failure) { throw $failure }
 }
