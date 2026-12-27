@@ -3,10 +3,11 @@
 import json
 import re
 import shlex
+import shutil
 import signal
 import subprocess
 import sys
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 
 REASON = (
     "Full-command pgrep/pkill matching can select this command's own shell or waiter. "
@@ -136,10 +137,18 @@ def process_flags(name, words):
     return flags
 
 
+# Only literal search arguments can be recognized without a shell parser.
+# Exclude substitutions, redirections and commands that interpret shell text.
+SEARCH_ARG = r"""(?:'[^']*'|"[^"$`\\]*"|[^\s'"$`\\;&|()<>#]+)"""
+SEARCH = rf"""(?:rtk[ \t]+)?(?:rg|grep)(?:[ \t]+{SEARCH_ARG})+"""
+SEARCH_LIST = re.compile(rf"""{SEARCH}(?:[ \t]*(?:&&|\|\||[;|\n])[ \t]*{SEARCH})*""")
+
+
 def inspect(command, depth=0):
     if depth > 8 or len(command) > 1024 * 1024:
         return "Process-match guard could not inspect this command; use an explicit owned PID."
-    parsed = subprocess.run(["shfmt", "-ln", "bash", "-tojson"], input=command,
+    parser = shutil.which("shfmt") or Path.home() / ".local/bin/shfmt"
+    parsed = subprocess.run([parser, "-ln", "bash", "-tojson"], input=command,
                             capture_output=True, text=True, timeout=3)
     if parsed.returncode:
         return ("Process-match guard could not parse this shell syntax; "
@@ -196,7 +205,8 @@ def main():
         try:
             reason = inspect(command)
         except (OSError, ValueError, subprocess.SubprocessError, RecursionError):
-            reason = "Process-match guard is unavailable; use a native job handle or explicit owned PID."
+            if not SEARCH_LIST.fullmatch(command.strip()):
+                reason = "Process-match guard is unavailable; use a native job handle or explicit owned PID."
         if antigravity:
             print(json.dumps({"decision": "deny", "reason": reason} if reason else {"decision": "allow"}))
         elif reason:

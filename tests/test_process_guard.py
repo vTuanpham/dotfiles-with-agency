@@ -7,6 +7,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import unittest
 import uuid
 from pathlib import Path
@@ -18,8 +19,39 @@ guard = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(guard)
 
 
+class MissingParserTests(unittest.TestCase):
+    def test_only_literal_searches_pass_without_shfmt(self):
+        search = "rg -il 'process-match guard|process match|pgrep' feedback.local/issues"
+        with tempfile.TemporaryDirectory() as home:
+            for command, expected in (
+                (search, 0),
+                (f"rtk {search} && grep -n \"pkill -f\" notes", 0),
+                ("pgrep -f worker", 2),
+                ("bash -c 'pkill -f worker'", 2),
+                (f"{search}; pkill -f worker", 2),
+                (f"{search}\npgrep -f worker", 2),
+                ("rg \"$(pgrep -f worker)\" notes", 2),
+                ("grep foo <(pgrep -f worker)", 2),
+                ("rg 'pgrep", 2),
+            ):
+                with self.subTest(command=command):
+                    event = {"tool_input": {"command": command}}
+                    result = subprocess.run([sys.executable, "-I", str(SCRIPT)], env={"HOME": home, "PATH": home},
+                                            input=json.dumps(event), capture_output=True, text=True, timeout=5)
+                    self.assertEqual(result.returncode, expected, result.stderr)
+
+
 @unittest.skipUnless(shutil.which("shfmt"), "install shfmt to verify shell matching")
 class ProcessGuardTests(unittest.TestCase):
+    def test_hook_finds_user_parser_with_a_stripped_path(self):
+        with tempfile.TemporaryDirectory() as home:
+            parser = Path(home) / ".local/bin/shfmt"
+            parser.parent.mkdir(parents=True)
+            parser.symlink_to(shutil.which("shfmt"))
+            with patch.dict(os.environ, HOME=home, PATH="/nonexistent"):
+                self.assertIsNone(guard.inspect("pgrep -x worker"))
+                self.assertEqual(guard.inspect("pgrep -f worker"), guard.REASON)
+
     def test_blocks_actual_full_command_matches_across_shell_constructs(self):
         commands = [
             'pkill -f "worker"; printf cleanup',

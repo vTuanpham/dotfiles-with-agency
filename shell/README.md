@@ -60,13 +60,15 @@ pgrep -A -f 'python worker.py'   # full command, excluding the invoking ancestry
 kill -TERM "$owned_pid"         # verify the PID belongs to the intended task first
 ```
 
-The guard uses the installed `shfmt` parser. Ubuntu's 3.4.3 package omits the
+The guard finds `shfmt` on PATH or at `~/.local/bin/shfmt` for hooks with
+a limited PATH. Ubuntu's 3.4.3 package omits the
 outer file tag, so the guard also recognizes its standard-input statement list.
 Chains, loops, substitutions and common static wrappers are inspected. Quoted
 examples and log searches remain data. Dynamic commands and externally read scripts
 are outside this mistake guard; it is not a sandbox or authorization boundary.
-Unsupported syntax, a missing parser or a parser error blocks candidate commands
-with a PID-based alternative, while unrelated commands are unaffected.
+If the parser is unavailable, simple literal `rg` and `grep` searches still
+work, including quoted patterns and chains of searches. Unverified process
+commands and unsupported syntax get a PID-based alternative.
 
 Ancestor exclusion depends on the procps version: check `pgrep --version` and
 `pgrep --help` before using it. Where unavailable, use exact names or owned PIDs.

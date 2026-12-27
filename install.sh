@@ -27,7 +27,7 @@ same() { [[ $(tr -d '\r' <"$1") == "$(tr -d '\r' <"$2")" ]]; }
 step_apt() {
   # package[:command]: a tool counts as present if its command resolves, even when it came from pip or a script
   local want=(stow zsh tmux ranger ffmpeg imagemagick:convert poppler-utils:pdftoppm x11-utils:xwininfo libxtst6 bubblewrap:bwrap jq curl git gh shfmt
-    file libglib2.0-bin:gio ripgrep:rg wl-clipboard:wl-paste)
+    file libglib2.0-bin:gio ripgrep:rg util-linux:flock wl-clipboard:wl-paste)
   local missing=() entry pkg cmd
   for entry in "${want[@]}"; do
     pkg=${entry%%:*}

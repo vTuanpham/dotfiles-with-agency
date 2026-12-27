@@ -3,6 +3,16 @@
 # Quota refreshes set HOME to an isolated login directory.
 launcher=$(readlink -f -- "$0") || exit 1
 native="${launcher%/bin/agy}/libexec/antigravity/agy"
+# Lock the stable directory, since an update replaces the executable itself.
+exec 9<"${native%/*}" || exit 1
+if [ "${1-}" = update ]; then
+    flock -xn 9 || { echo "Close active AGY sessions before running agy update." >&2; exit 1; }
+    exec "$native" "$@"
+fi
+flock -sn 9 || { echo "AGY update in progress. Retry after it finishes." >&2; exit 1; }
+# A background replacement breaks sandbox re-entry in a running session.
+export AGY_CLI_DISABLE_AUTO_UPDATE=true
+
 if [ -r /proc/self/stat ] && [ -t 0 ] && [ -t 1 ] &&
     [ -z "${AGENT_BRIDGE_WORKER:-}" ] && command -v agent-bridge >/dev/null 2>&1; then
     case ${1-} in

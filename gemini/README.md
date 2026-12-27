@@ -33,9 +33,20 @@ to disconnect that session. [Antigravity Remote Control](https://antigravity.goo
 On Linux, `./install.sh --apply agy-launcher` installs the Bridge-aware `agy`
 command at the existing CLI path. It also works from shells that were already
 open. The installer preserves the native executable at
-`~/.local/libexec/antigravity/agy`, where `agy update` runs it.
-For a native reinstall, pass `--dir "$HOME/.local/libexec/antigravity"` to
-Google’s installer to keep the launcher in place.
+`~/.local/libexec/antigravity/agy`.
+
+### Updating AGY
+
+Close AGY terminals and workers, then run `agy update`. The launcher sets
+[Google's automatic update opt-out](https://antigravity.google/docs/cli/troubleshooting/)
+for normal launches. Replacing the running executable can leave sandboxed
+commands looking for a deleted `.old` file. Restart an affected session to recover.
+
+The launcher uses Linux `flock` to share the installation across sessions
+and give updates exclusive access. A conflicting launch or update exits
+immediately so you can retry later. Direct execution of the native binary
+and external installers bypass the lock. For a reinstall, close AGY first
+and pass `--dir "$HOME/.local/libexec/antigravity"` to Google's installer.
 
 ## Cache and thread reuse
 

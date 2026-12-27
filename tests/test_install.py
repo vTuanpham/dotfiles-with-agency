@@ -19,6 +19,38 @@ def install(home, *args):
 
 
 class InstallTests(unittest.TestCase):
+    def test_agy_updates_are_exclusive_across_sessions_and_isolated_homes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            prefix = Path(tmp) / ".local"
+            entry = prefix / "bin/agy"
+            native = prefix / "libexec/antigravity/agy"
+            entry.parent.mkdir(parents=True)
+            native.parent.mkdir(parents=True)
+            entry.write_bytes((root / "gemini/.local/bin/agy").read_bytes())
+            native.write_text('#!/bin/sh\necho "$1:${AGY_CLI_DISABLE_AUTO_UPDATE-unset}"\nread -r done\n')
+            entry.chmod(0o755)
+            native.chmod(0o755)
+            env = {"PATH": os.environ["PATH"], "HOME": tmp}
+
+            def launch(arg):
+                return subprocess.run([entry, arg], input="done\n", capture_output=True, text=True,
+                                      timeout=5, env={**env, "HOME": tmp + "/isolated"})
+
+            for arg, expected in (("acp", "acp:true"), ("update", "update:unset")):
+                with subprocess.Popen([entry, arg], env=env, stdin=subprocess.PIPE,
+                                      stdout=subprocess.PIPE, text=True) as live:
+                    try:
+                        self.assertEqual(live.stdout.readline().strip(), expected)
+                        self.assertNotEqual(launch("update").returncode, 0)
+                        other = launch("usage")
+                        if arg == "acp":
+                            self.assertEqual(other.stdout.strip(), "usage:true")
+                        else:
+                            self.assertNotEqual(other.returncode, 0)
+                    finally:
+                        live.communicate("done\n", timeout=5)
+            self.assertEqual(launch("update").returncode, 0)
+
     def test_agy_launcher_preserves_the_native_executable_and_is_idempotent(self):
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp)
