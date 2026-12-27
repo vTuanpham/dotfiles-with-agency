@@ -2,10 +2,33 @@
 
 [← Packages](../README.md#packages) · **Manual** · not installed by `install.sh`
 
-Windows-side terminal config. **Not Stowed and not linked**: copy by hand, and
+Windows terminal config and optional WSL maintenance. Copy snapshots by hand and
 exclude this package from home-directory Stow commands. The snapshots assume a
 WSL distro named `Ubuntu`; replace `<user>` in both configs and change the distro
 and home path for your machine before copying them.
+
+## WSL disk cleanup
+
+For WSL 2 with `wsl.exe --manage Ubuntu --compact` support, copy
+[`wsl-compact.ps1`](wsl-compact.ps1) to a local Windows folder. Run
+`powershell.exe -NoProfile -File .\wsl-compact.ps1 -Mode Install` there as
+the Windows user who owns Ubuntu. Repeat after edits. This installs a local
+copy under `%LOCALAPPDATA%\WslCompact` so the scheduled task works while
+Ubuntu is stopped. Disable the `WslCompact` task in Task Scheduler to pause it.
+
+The weekly window is Sunday 03:23 to 03:28 local time. The task compacts
+automatically only if WSL reports Ubuntu stopped in that window. After a
+missed run or with Ubuntu running, a small Windows popup offers **Compact now**
+or **Later**. **Compact now stops Ubuntu and its jobs immediately.** Save
+your work and wait for completion before reopening Ubuntu.
+
+Windows checks daily at 03:23 and 30 seconds after sign-in, unlock or resume.
+It allows missed starts and runs on battery without waking the laptop.
+Later, closing the popup or waiting 15 minutes defers the reminder until
+the next day. The task records `last-prompt`, `last-run.log`, `last-success`
+and any `errors.log` in its local folder. A successful run covers the current
+week until the next Sunday window. [Linux cache pruning](../systemd/README.md#startup-and-timers)
+is independent.
 
 ## Terminal configuration
 

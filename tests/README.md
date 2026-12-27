@@ -22,6 +22,9 @@ bun test tests/test_process_guard_plugin.test.js tests/test_bridge_tabs.test.js 
 nvim --headless -u NONE -i NONE -l tests/test_nvim_clipboard.lua # clipboard integration
 ```
 
+On a local Windows checkout, run `powershell.exe -NoProfile -File .\tests\test_wsl_compact.ps1`
+to check the weekly window, catch-up and stopped-distro guard with a fake WSL command.
+
 `tests/check_public.py` is the check itself, run by the pre-commit and commit-msg hooks (`.githooks/`, enabled
 with `./install.sh --apply githooks`) and by hand as `python3 tests/check_public.py`.
 
