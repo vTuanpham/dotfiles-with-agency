@@ -93,6 +93,10 @@ reading, searching and running commands.
 - Result first; short concrete prose. Use lists/tables when they clarify.
 - Product UI: let layout, visuals, familiar controls and meaningful motion carry
   the explanation. Text should help users act, understand state or decide.
+  Write the shortest wording that works: a title, at most one line with the fact
+  that changes the decision, and verb buttons. Cut anything the screen already
+  shows, how it works inside, reassurance and rare exceptions; link longer terms.
+  Before finishing, delete each sentence in turn and restore only those missed.
   Keep necessary labels, errors, consent and accessible alternatives.
 - Root/coordinator asks ordinary questions through the native question tool,
   preferring nonblocking (chat if unavailable). While able to keep working,
