@@ -520,7 +520,8 @@ def run(command, memory_max=None, mem=None, exclusive=False, agent_id=None):
                       "is dead or the wait exceeds 30m excluding root pauses", file=sys.stderr, flush=True)
                 last, reported = state, now
             time.sleep(1)
-        print(f"heavy: admitted; need={need / MIB:g}MiB exclusive={'yes' if exclusive else 'no'} "
+        print(f"heavy: admitted; request={request_id(path)} need={need / MIB:g}MiB "
+              f"exclusive={'yes' if exclusive else 'no'} "
               f"headroom={host.shared_headroom / MIB:.0f}MiB load1={host.load:.2f}",
               file=sys.stderr, flush=True)
         os.set_inheritable(fd, True)

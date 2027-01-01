@@ -43,6 +43,7 @@ def test_sigterm_while_queued_reports_no_start_and_releases_request(tmp_path, mo
         stderr=subprocess.PIPE, text=True,
     )
     try:
+        assert process.stderr is not None
         assert select.select([process.stderr], [], [], 10)[0], "command did not enter the queue"
         assert "paused by root: test hold" in process.stderr.readline()
         process.terminate()
@@ -79,6 +80,7 @@ def test_worker_withdraws_only_own_queued_command(tmp_path, monkeypatch, worker,
         env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
     )
     try:
+        assert process.stderr is not None
         assert select.select([process.stderr], [], [], 10)[0]
         wait = process.stderr.readline()
         identifier = re.search(r"request=([0-9a-f]{12});", wait)
@@ -119,6 +121,7 @@ def test_live_command_group_rss_includes_child_without_changing_reservation(tmp_
     try:
         import select
 
+        assert process.stdout is not None
         assert select.select([process.stdout], [], [], 10)[0], "command did not become ready"
         assert process.stdout.readline().strip() == "ready"
         folder = Path(env["AGENT_RESOURCES_HOME"])
@@ -130,7 +133,8 @@ def test_live_command_group_rss_includes_child_without_changing_reservation(tmp_
         assert row["need"] == 96 * 1024**2
     finally:
         os.killpg(process.pid, signal.SIGTERM)
-        process.communicate(timeout=5)
+        _, stderr = process.communicate(timeout=5)
+    assert f"heavy: admitted; request={control.request_id(path)} " in stderr
 
 
 def test_idle_unfit_head_exits_with_error_and_cleans_request(tmp_path, monkeypatch, capsys):
@@ -308,6 +312,7 @@ def test_cancel_holder_from_nested_pid_namespace(tmp_path, monkeypatch):
                 break
             time.sleep(0.05)
         if proc.poll() is not None and not rows:
+            assert proc.stderr is not None
             error = proc.stderr.read().strip()
             if "unshare failed: Operation not permitted" in error:
                 pytest.skip(f"nested PID namespace unavailable: {error}")

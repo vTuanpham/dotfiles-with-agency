@@ -10,7 +10,7 @@
 #   ./install.sh --apply links    do only the named steps
 #   ./install.sh --apply agy-launcher  install Bridge's AGY entry point on Linux
 #
-# Default steps, in order: apt tools uvtools npm links systemd snapshots hooks githooks check
+# Default steps, in order: apt tools uvtools bridge-gpu npm links systemd snapshots hooks githooks check
 set -euo pipefail
 
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -42,7 +42,7 @@ step_apt() {
 step_tools() {
   have uv || act bash -c 'curl -LsSf https://astral.sh/uv/install.sh | sh'
   have starship || act bash -c 'curl -sS https://starship.rs/install.sh | sh -s -- -y'
-  have opencode || act bash -c 'curl -fsSL https://opencode.ai/v2/install | bash -s -- --version 2.2.6 --no-modify-path'
+  have opencode || act bash -c 'curl -fsSL https://opencode.ai/v2/install | bash -s -- --version 2.7.0 --no-modify-path'
   if ! have tailscale; then
     act bash -c 'curl -fsSL https://tailscale.com/install.sh | sh'
     say "  then sign in: sudo tailscale up"
@@ -55,7 +55,7 @@ step_tools() {
 # --- upstream and repository uv tools ------------------------------------------------------------------------
 step_uvtools() {
   if ! have uv; then say "  uv is missing: run the tools step first"; return 0; fi
-  if have cswap; then say "  claude-swap installed"; else act uv tool install claude-swap==0.29.0; fi
+  if have cswap; then say "  claude-swap installed"; else act uv tool install claude-swap==1.9.0; fi
   if have py-spy; then say "  py-spy installed"; else act uv tool install py-spy==0.4.1; fi
   local tool
   local dependencies=()
@@ -70,6 +70,22 @@ step_uvtools() {
     esac
     if uv tool list 2>/dev/null | grep -q "^$tool "; then say "  $tool installed"; else act uv tool install "${dependencies[@]}" --editable "$REPO/$tool"; fi
   done
+}
+
+# Codex requires the sandbox executable outside user-writable Git checkouts.
+step_bridge_gpu() {
+  local src="$REPO/agent-bridge/src/agent_bridge/gpu-bin/bwrap"
+  local dest="$HOME/.local/libexec/agent-bridge-gpu/bwrap"
+  if [[ -L $dest || -e $dest ]]; then
+    if [[ ! -L $dest && -f $dest && -x $dest ]] && cmp -s "$src" "$dest"; then
+      say "  Bridge GPU launcher installed"
+    else
+      say "  CONFLICT: $dest already exists and differs from the Bridge GPU launcher"
+      CONFLICTS=1
+    fi
+    return
+  fi
+  act install -D -m 700 "$src" "$dest"
 }
 
 # --- npm globals (Node comes from nvm) -------------------------------------------------------------------------
@@ -351,7 +367,7 @@ step_check() {
   python3 -B "$REPO/tests/check_public.py" --changed && say "  nothing uncommitted breaks the public-facing rules"
 }
 
-STEPS=(apt tools uvtools npm links systemd snapshots hooks githooks check)
+STEPS=(apt tools uvtools bridge-gpu npm links systemd snapshots hooks githooks check)
 OPTIONAL_STEPS=(agy-launcher)
 selected=()
 for arg in "$@"; do

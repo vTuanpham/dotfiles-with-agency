@@ -42,6 +42,11 @@ such as `rtk summary` can receive Ctrl+C while the admitted job continues in
 its own process group. If that happens, use `agent-resources list` and cancel
 the exact running request through the owning root.
 
+The admission line includes the same `request=` ID used by `list` and
+`cancel`. Match that ID to the controller's stop message when investigating
+exit 143. Admission replaces the wrapper with the command. Exit status alone
+cannot identify who sent a signal.
+
 Claude Code can ask permission for a wrapped command even in auto mode. A chat
 reply does not answer its permission prompt. For recurring project commands, the
 user can select “Yes, and don't ask again” at that prompt; Claude stores the

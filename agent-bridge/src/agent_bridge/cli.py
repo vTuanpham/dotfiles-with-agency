@@ -175,7 +175,14 @@ def print_input_receipt(name, job, offset, runner, steer=None):
 def unanswered_urgent(job):
     from .status_inputs import unanswered
 
-    return unanswered(Path(job), events(job))
+    history = events(job)
+    pending = unanswered(Path(job), history)
+    if pending:
+        # A device grant requires a fresh launcher. Leave the alert pending but release the runner.
+        last = next((e for e in reversed(history) if e["kind"] in {"message", "question"}), {})
+        if gpu.requested(last.get("text")):
+            return 0
+    return pending
 
 
 def linger(job, state, state_path, backend):
@@ -362,8 +369,12 @@ def startup_tail(path, offset):
 
 def main():
     os.environ.setdefault("AGENT_RESOURCES_SLICE", "codex.slice")
+    worker = bool(os.environ.get(WORKER_FLAG))
+    if worker and sys.argv[1:] in (["--help"], ["-h"]):
+        print(guide("worker"))
+        return
     if (
-        os.environ.get(WORKER_FLAG)
+        worker
         and len(sys.argv) > 1
         and not any(flag in sys.argv[1:] for flag in ("-h", "--help"))
         and sys.argv[1] in {*ROOT_COMMANDS, "input", "compact",
@@ -388,7 +399,7 @@ def main():
     sub = p.add_subparsers(dest="command", required=True, metavar="COMMAND")
     g = sub.add_parser("guide", help="read workflow, model, subscription, source or status guidance")
     g.add_argument("topic", nargs="?",
-                   choices=("workflow", "status", "messages"), help="omit to read workflow")
+                   choices=("workflow", "worker", "status", "messages"), help="omit for your role")
     msg = sub.add_parser("message", help="native messages between existing sessions (no job takeover)")
     actions = msg.add_subparsers(dest="message_action", required=True)
     actions.add_parser("whoami", help="print this agent's native reply address")
@@ -460,7 +471,7 @@ def main():
         "--writable-root", action="append", help="extra writable directory; workspace-write only, repeatable"
     )
     s.add_argument("--gpu", action="store_true", default=None,
-                   help="grant this workspace-write worker access to the WSL CUDA device")
+                   help="use for WSL CUDA tasks. Grants only /dev/dxg inside the workspace-write sandbox")
     s.add_argument(
         "--config",
         action="append",
@@ -754,7 +765,8 @@ def main():
                         print(f"{a.owner}/{label} " + json.dumps(raw, sort_keys=True))
             return
         if a.command == "guide":
-            print(guide(a.topic if a.topic in {"status", "messages"} else "overview"))
+            topic = a.topic if a.topic in {"worker", "status", "messages"} else "overview"
+            print(guide("worker" if worker and topic == "overview" else topic))
             return
         if a.command == "status":
             snapshot = status.Collector(JOBS).collect(
@@ -844,9 +856,9 @@ def main():
             return
         if a.command == "peers":
             caller_job = os.environ.get("AGENT_BRIDGE_JOB")
-            if os.environ.get(WORKER_FLAG) and a.job and a.job != caller_job:
+            if worker and a.job and a.job != caller_job:
                 raise RuntimeError("workers can list only their own siblings")
-            value = caller_job if os.environ.get(WORKER_FLAG) else a.job or caller_job
+            value = caller_job if worker else a.job or caller_job
             if not value:
                 raise RuntimeError("peers needs AGENT_BRIDGE_JOB or a <job> argument")
             job = resolve_job(value)
@@ -856,7 +868,6 @@ def main():
             return
         if a.command == "result":
             job = resolve_job(a.job)
-            worker = bool(os.environ.get(WORKER_FLAG))
             with nullcontext() if worker else owner_binding.access(job.parent, root_identity()):
                 # Snapshot completions before reading; a concurrently arriving turn stays pending.
                 completion = max((end for end, event in event_lines(job)
@@ -927,8 +938,8 @@ def main():
                         gpu.launcher(state if roots is None else {**state, "writableRoots": roots})
                     if not a.gpu and (hint := gpu.resume_hint(state, a.job)):
                         print(hint, file=sys.stderr)
-                        text = (f"[Bridge: If this task needs CUDA and /dev/dxg is missing, send URGENT to "
-                                f"the coordinator and pause GPU work. {hint}]\n\n{text}")
+                        text = (f"[Bridge: If this task needs CUDA and /dev/dxg is missing, finish with "
+                                f"'{gpu.REQUEST}' and the failed check. Root handles --gpu.]\n\n{text}")
                     if runner_fd is not None:
                         pass_env = configured_pass_env(state)
                     steer_path = make_steer(job, text)
@@ -1095,9 +1106,9 @@ def main():
         if getattr(a, "compact", False):  # compact on the current model, then switch and deliver the prompt
             extra, then = {"compact": True}, (switch, prompt, record_root_prompt)
             prompt, record_root_prompt = "", False
+        if a.command in {"start", "resume"} and a.gpu is None and (hint := gpu.resume_hint(state, a.job)):
+            print(hint, file=sys.stderr)
         if a.command == "resume":
-            if a.gpu is None and (hint := gpu.resume_hint(state, a.job)):
-                print(hint, file=sys.stderr)
             count = len(list((job / "steer").glob("[0-9]*.md")))
             if getattr(a, "compact", False):
                 target = switch_text(switch)

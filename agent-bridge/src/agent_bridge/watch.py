@@ -10,7 +10,7 @@ from typing import Literal
 
 from agent_resources.resources import slice_name
 
-from . import groups, owner_binding, root_wake, status, status_render, waiting
+from . import gpu, groups, owner_binding, root_wake, status, status_render, waiting
 from .acknowledgements import INFORMATIONAL_ONLY_KINDS, displayed
 from .assessment import SILENCE_SECONDS
 from .core import JOBS, load_state, log
@@ -311,6 +311,12 @@ def follow(owners, until_event=False, stall_min=SILENCE_SECONDS // 60, timeout=N
                 if concise:
                     command = "result" if event.kind == "turn_completed" else "ack"
                     text = f"{job.owner}/{text} → agent-bridge {command} {job.id}"
+                if event.kind == "message" and gpu.requested(event.text):
+                    try:
+                        if hint := gpu.resume_hint(load_state(path), job.id):
+                            text += f"\n{hint}"
+                    except (OSError, ValueError):
+                        pass  # Missing state must not suppress the original alert.
                 if not shown(path.parent, text, path, event.offset,
                              wake.identity if wake else None):
                     continue

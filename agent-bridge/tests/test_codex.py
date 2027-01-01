@@ -76,6 +76,9 @@ def test_writable_directories_follow_sandbox_on_launch(monkeypatch, tmp_path, sa
     monkeypatch.setattr(codex, "runner_started", lambda *_: None)
     monkeypatch.setattr(codex, "runner_finished", lambda *_: None)
     codex.run(job, state, path, "prompt", resume=resume)
+    assert [p for method, p in rpc.calls if method == "skills/config/write"] == [
+        {"name": "codex-wake", "enabled": False}, {"name": "agent-baton", "enabled": False},
+    ]
     assert any(method == ("thread/resume" if resume else "thread/start") for method, _ in rpc.calls)
     if resume:
         assert dict(rpc.calls)["thread/resume"]["excludeTurns"] is True

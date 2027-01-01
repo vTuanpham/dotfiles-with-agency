@@ -120,12 +120,13 @@ def test_stop_arms_native_items_without_running_or_rewriting_the_command(host):
     assert job["items"] == ["command"] and job["thread"] == target.thread
 
 
-@pytest.mark.parametrize("code", [0, 7, None])
+@pytest.mark.parametrize("code", [0, 7, 143, None])
 def test_observer_captures_result_once_and_has_no_os_pid_dependency(host, code):
     target, data, messages, _ = host
     folder = hooks.directory(target)
     generation = hooks.epoch(folder)
     data["items"] = [item(status="failed" if code else "completed", exitCode=code,
+                          processId="42", durationMs=1234, source="unifiedExecStartup",
                           aggregatedOutput="captured output")]
     job = {"thread": "root", "home": "/codex-home", "generation": generation,
            "turn": "turn", "items": ["command"]}
@@ -135,7 +136,10 @@ def test_observer_captures_result_once_and_has_no_os_pid_dependency(host, code):
     log = next(folder.glob("*.log"))
     context, output = log.read_text().split("\n\n", 1)
     assert json.loads(context) == {"item_id": "command", "turn_id": "turn",
-                                   "command": "make build", "cwd": "/workspace"}
+                                   "command": "make build", "cwd": "/workspace",
+                                   "status": "failed" if code else "completed", "exit_code": code,
+                                   "terminal_id": "42", "duration_ms": 1234, "source": "unifiedExecStartup"}
+    assert ("possible SIGTERM" in messages[0]) == (code == 143)
     assert output == "captured output" and log.stat().st_mode & 0o777 == 0o600
     assert "Native item: command" in messages[0] and "make build" not in messages[0]
 

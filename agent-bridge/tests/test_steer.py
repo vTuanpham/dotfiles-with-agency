@@ -383,7 +383,7 @@ def test_steer_without_gpu_guides_root_and_existing_worker(job, monkeypatch, cap
     hint = "agent-bridge resume owner/job --gpu"
     assert hint in capsys.readouterr().err
     prompt = (job / "steer/001.md").read_text()
-    assert hint in prompt and "/dev/dxg is missing" in prompt and "URGENT" in prompt
+    assert hint not in prompt and "/dev/dxg is missing" in prompt and "URGENT: GPU access" in prompt
     assert prompt.endswith("Run the CUDA check\n")
     assert not core.load_state(job).get("gpu")
 

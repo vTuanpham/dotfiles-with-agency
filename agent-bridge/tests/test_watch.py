@@ -3,6 +3,7 @@ import json
 import os
 import time
 from datetime import datetime, timezone
+from pathlib import Path
 
 import pytest
 
@@ -51,6 +52,21 @@ def setup_job(tmp_path):
     (job / "state.json").write_text(json.dumps({"runnerPid": 4321}))
     (job / "live.jsonl").write_text('{"kind":"message","level":"info"}\n')
     return root, job
+
+
+@pytest.mark.parametrize("granted", [False, True])
+def test_gpu_alert_offers_only_an_applicable_root_grant(monkeypatch, tmp_path, capsys, granted):
+    root, job = setup_job(tmp_path)
+    monkeypatch.setattr(watcher, "JOBS", root)
+    monkeypatch.setattr(watcher.gpu, "DEVICE", Path("/dev/null"))
+    state = {"backend": "codex", "sandbox": "workspace-write", "gpu": granted}
+    (job / "state.json").write_text(json.dumps(state))
+    (job / "live.jsonl").write_text('{"kind":"message","text":"URGENT: GPU access missing"}\n')
+    assert watcher.watch(["owner"], until_event=True, timeout=2)
+    output = capsys.readouterr().out
+    assert "GPU access missing" in output
+    assert ("agent-bridge resume owner/worker --gpu" in output) is not granted
+    assert watcher.load_state(job) == state
 
 
 def test_until_event_exits_after_urgent(monkeypatch, tmp_path, capsys):

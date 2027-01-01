@@ -17,7 +17,8 @@ completion events for long waits. These windows do not limit command runtime.
 
 ## Background task notifications
 
-Use the `codex-wake` skill when background command completion, a timer or an
+Bridge workers use their coordinator's job channel for completion and blockers.
+Outside Bridge jobs, use the `codex-wake` skill when background command completion, a timer or an
 external event should resume this conversation and no native completion trigger
 already does. Read the skill before launching: it covers delivery preflight,
 originating-session targeting and a background process that survives ending the

@@ -8,6 +8,7 @@ import shutil
 import signal
 import subprocess
 import time
+import tomllib
 import uuid
 from collections import deque
 from pathlib import Path
@@ -16,6 +17,7 @@ from . import quota_pressure, worker_input
 from .core import (
     MESSAGING_RULE,
     POLL,
+    ROOT_SKILLS,
     capped,
     command_env,
     confirm_steer,
@@ -94,12 +96,19 @@ class Rpc:
     def __init__(self, cwd, stderr, state=None):
         self.err = Path(stderr).open("a", encoding="utf-8")
         try:
+            job = Path(stderr).parent
+            home = build_home(job)
+            command = ["codex", "app-server", "--stdio"]
+            config = home / "config.toml"
+            if config.is_file():
+                servers = tomllib.loads(config.read_text(encoding="utf-8")).get("mcp_servers", {})
+                for name in ("agent_baton", "orbit-statusline"):
+                    if name in servers:
+                        command.extend(["-c", f"mcp_servers.{name}.enabled=false"])
             self.p = subprocess.Popen(
-                capped(["codex", "app-server", "--stdio"], state),
+                capped(command, state),
                 cwd=cwd,
-                # every command the agent runs inherits it
-                env=worker_env(Path(stderr).parent, state=state,
-                               CODEX_HOME=str(build_home(Path(stderr).parent))),
+                env=worker_env(job, state=state, CODEX_HOME=str(home)),
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 stderr=self.err,
@@ -335,6 +344,9 @@ def run(job, state, path, prompt, resume=False, compact=False):
             },
         )
         rpc.send({"method": "initialized", "params": {}})
+        # The app server edits only the private copy, refreshed on each backend launch.
+        for name in ROOT_SKILLS:
+            rpc.call("skills/config/write", {"name": name, "enabled": False})
         if resume:
             resumed = rpc.call("thread/resume", {
                 "threadId": thread, "developerInstructions": MESSAGING_RULE, "excludeTurns": True,

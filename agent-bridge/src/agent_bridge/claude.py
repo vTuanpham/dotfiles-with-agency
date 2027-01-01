@@ -15,6 +15,7 @@ from .core import (
     MESSAGING_RULE,
     POLL,
     REDELIVERED,
+    ROOT_SKILLS,
     capped,
     confirm_steer,
     log,
@@ -65,6 +66,7 @@ def command(state, job, resume=False):
     # matching codex workspace-write's full network.
     permissions = {"allow": ["WebFetch(domain:*)"]} if write else {}
     settings = {"sandbox": sandbox, "permissions": permissions, "env": {"CLAUDE_CODE_PLUGIN_DIRS": ""}}
+    settings["skillOverrides"] = dict.fromkeys(ROOT_SKILLS, "off")
     hook = " ".join(shlex.quote(str(value)) for value in (
         sys.executable, Path(__file__).with_name("claude_effort_hook.py"), Path(job) / "claude-effort.jsonl"))
     settings["hooks"] = {event: [{"hooks": [{"type": "command", "command": hook}]}]

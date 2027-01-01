@@ -19,6 +19,20 @@ def install(home, *args):
 
 
 class InstallTests(unittest.TestCase):
+    def test_bridge_gpu_installs_private_executable_without_overwriting_edits(self):
+        with tempfile.TemporaryDirectory() as home:
+            launcher = Path(home) / ".local/libexec/agent-bridge-gpu/bwrap"
+            self.assertEqual(install(home, "bridge-gpu").returncode, 0)
+            self.assertFalse(launcher.exists())
+            for _ in range(2):
+                self.assertEqual(install(home, "--apply", "bridge-gpu").returncode, 0)
+            self.assertFalse(launcher.is_symlink())
+            self.assertEqual(launcher.stat().st_mode & 0o777, 0o700)
+            self.assertEqual(launcher.read_bytes(), (root / "agent-bridge/src/agent_bridge/gpu-bin/bwrap").read_bytes())
+            launcher.write_text("local customization")
+            self.assertEqual(install(home, "--apply", "bridge-gpu").returncode, 1)
+            self.assertEqual(launcher.read_text(), "local customization")
+
     def test_agy_updates_are_exclusive_across_sessions_and_isolated_homes(self):
         with tempfile.TemporaryDirectory() as tmp:
             prefix = Path(tmp) / ".local"

@@ -124,6 +124,8 @@ def _rejection(call, target, text):
 
 class Wake:
     def __init__(self, thread, home=None):
+        if os.environ.get("AGENT_BRIDGE_WORKER"):
+            raise RuntimeError("Bridge owns wake delivery. Send URGENT: to your coordinator for blockers.")
         if (
             not isinstance(thread, str)
             or not thread

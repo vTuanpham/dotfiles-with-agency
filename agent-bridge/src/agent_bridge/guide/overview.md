@@ -33,11 +33,22 @@ native observations. Missing native data stays unreported rather than guessed.
   stays writable. Removing an extra grant leaves any access covered by a broader writable directory.
 - Check `agent-bridge input JOB` for live questions and supported approval choices.
   Unsupported requests are declined. Never bypass a backend's sandbox.
-- For WSL CUDA work, add `--gpu` to `start`, `resume`, or `steer` for a workspace-write Codex,
-  Claude or OpenCode worker. Bridge grants `/dev/dxg` when launching the runner. To enable it on
-  a running job, wait for it to become idle, then use `resume JOB --gpu` or `steer JOB "task" --gpu`.
-  The grant stays with the job until `resume JOB --no-gpu`. AGY's native terminal sandbox exposes
-  the WSL device on its own, subject to its normal command approvals.
+- For authorized WSL CUDA work, include `--gpu` on `start` for workspace-write Codex,
+  Claude or OpenCode workers. This is the supported sandbox grant for `/dev/dxg` alone.
+  Keep filesystem, network, approval and resource policies in force. A device
+  missing inside a sandbox can still be available on the host.
+- On `URGENT: GPU access`, check that the assigned task needs CUDA. Once the runner
+  exits, use `agent-bridge resume JOB --gpu --watch` or
+  `agent-bridge steer JOB "Verify CUDA and continue" --gpu --watch`. The grant
+  persists until `resume JOB --no-gpu`. Have the worker check `test -c /dev/dxg`
+  and its workload's CUDA runtime before bulk work. A visible device alone does
+  not prove that the installed framework can use it.
+- A GPU request at the end of a turn releases the runner immediately and
+  remains pending for root. The request itself grants nothing. If Bridge
+  cannot see the device, use the coordinator's normal host approval flow
+  for that specific launch.
+- AGY uses native device access and command approvals. For read-only jobs,
+  keep the restriction and have root perform the authorized GPU check separately.
 - Worker environments drop secret-like names by default. Set `AGENT_BRIDGE_PASS_ENV=NAME1,NAME2` when launching a job to opt in specific names. Bridge saves the names for later launches and reads the values from the launching shell. See the README's Worker environment section for replacing or clearing the list and for deny rules.
 - Every job runs in a systemd user scope inside `codex.slice`. `start ... --memory 4G --cpu 400%` chooses that job's caps; `resume <job> --memory 5G --cpu 400%` applies caps on the next runner launch. Defaults remain `CODEX_JOB_MEMORY_MAX` (2500M) and `CODEX_JOB_CPU_QUOTA` (300%). Explicit and default caps are checked against effective slice/host limits and refused above them. `owners` and `watch` show each job's caps. Missing CPU controllers mean configured CPU quotas may not be enforced. Check actual memory/CPU budgets before choosing concurrency; brief data-heavy agents to stream or chunk.
 - Use `agent-resources run --mem SIZE -- <command>` for heavy foreground work; its own `guide` owns admission, controls and limits. Bridge injects job/controller identity and worker restrictions. Resource waits appear in Bridge status and do not wake the root.
@@ -91,6 +102,8 @@ The delegation skill owns shared briefing, task division and review guidance.
 Bridge workers already load global/project instructions. Give them routed docs,
 file ownership and checks, and preserve their sandbox. Root performs Git writes
 outside a worker's sandbox; tool access never grants commit or publication authority.
+See `agent-bridge guide worker` for the worker's command map. Explicitly name
+any delegated browser, desktop, GitHub, external integration or native subagent work.
 
 ## Worktrees
 - Writers each get their own git worktree and branch (`git worktree add ../<repo>-<name> -b <name> main`). Sandboxed workers can't write a worktree's git metadata, so root does all commits and rebases.

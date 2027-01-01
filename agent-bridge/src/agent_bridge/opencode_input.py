@@ -3,7 +3,7 @@
 import json
 import re
 
-from .core import atomic_save, load_state, log
+from .core import ROOT_SKILLS, atomic_save, load_state, log
 from .opencode_http import NativeMessagePending, native_request, session_path
 from .status_activity import running
 
@@ -25,6 +25,7 @@ def rules(specs, effect):
 def config(state):
     ruleset = [{"action": action, "resource": "*", "effect": "ask"} for action in WEB_TOOLS]
     ruleset += rules(state.get("allow", []), "allow") + rules(state.get("deny", []), "deny")
+    ruleset += rules([f"skill({name})" for name in ROOT_SKILLS], "deny")
     if state["sandbox"] != "read-only":
         return {"permissions": ruleset}
     protected = ("edit", "shell", *WEB_TOOLS)

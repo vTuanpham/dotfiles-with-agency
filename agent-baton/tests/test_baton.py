@@ -17,6 +17,7 @@ dismissed = []  # ids whose toast the daemon took down
 
 @pytest.fixture(autouse=True)
 def home(tmp_path, monkeypatch):
+    monkeypatch.delenv("AGENT_BRIDGE_WORKER", raising=False)
     monkeypatch.setattr(core, "BATONS", tmp_path / "batons")
     monkeypatch.setattr(core, "CONFIG", tmp_path / "config.toml")
     for name in agent_session.VARIABLES:
@@ -25,6 +26,13 @@ def home(tmp_path, monkeypatch):
     monkeypatch.setenv("AGENT_BATON_SESSION", "test-session")
     monkeypatch.setattr(notify, "dismiss", lambda baton: dismissed.append(baton["id"]))
     dismissed.clear()
+
+
+def test_worker_routes_human_requests_to_root_before_creating_a_baton(monkeypatch):
+    monkeypatch.setenv("AGENT_BRIDGE_WORKER", "1")
+    with pytest.raises(ValueError, match="coordinator"):
+        question.create("Scope?", [], "", "Codex", 600)
+    assert not core.BATONS.exists()
 
 
 def verdict(tool_name, **tool_input):

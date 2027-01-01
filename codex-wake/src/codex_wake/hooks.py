@@ -255,10 +255,15 @@ def observe(job, folder):
                     if thread(call, target.thread)["status"]["type"] != "idle":
                         break
                     context = json.dumps({"item_id": item_id, "turn_id": turn,
-                                          "command": item["command"], "cwd": item["cwd"]})
+                                          "command": item["command"], "cwd": item["cwd"],
+                                          "status": item["status"], "exit_code": code,
+                                          "terminal_id": item.get("processId"),
+                                          "source": item.get("source"),
+                                          "duration_ms": item.get("durationMs")})
+                    hint = " (possible SIGTERM, sender unavailable from Codex)" if code == 143 else ""
                     deliver(target, folder, generation, "command:" + item_id,
                             f"Background command ended: {item['status']}; exit status "
-                            f"{code if code is not None else 'unknown'}. Native item: {item_id[:80]}.",
+                            f"{code if code is not None else 'unknown'}{hint}. Native item: {item_id[:80]}.",
                             context + "\n\n" + (output or ""))
                     pending.remove(item_id)
                     del completed[item_id]

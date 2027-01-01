@@ -89,6 +89,7 @@ def test_claude_settings_and_event_mapping(tmp_path, capsys):
     settings = json.loads((tmp_path / "claude-settings.json").read_text())
     assert settings["permissions"]["allow"] == ["WebFetch(domain:*)"]
     assert settings["env"]["CLAUDE_CODE_PLUGIN_DIRS"] == ""
+    assert settings["skillOverrides"] == {"codex-wake": "off", "agent-baton": "off"}
     assert settings["sandbox"]["failIfUnavailable"] is True
     assert set(settings["hooks"]) == {"PostToolUse", "Stop"}
     state["sandbox"] = "read-only"

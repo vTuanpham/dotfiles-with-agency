@@ -1,8 +1,11 @@
 import io
+import os
 import select
 import signal
 import subprocess
 import sys
+import time
+from pathlib import Path
 
 import pytest
 
@@ -137,10 +140,16 @@ def test_monitor_reports_a_signal_received_by_the_running_command(sig, code):
         try:
             assert select.select([child.stdout], [], [], 5)[0]
             assert child.stdout.readline().startswith("wake-event:")
+            deadline = time.monotonic() + 3
+            while time.monotonic() < deadline:
+                mask = Path(f"/proc/{child.pid}/status").read_text().split("SigBlk:")[1].split()[0]
+                if int(mask, 16) & (1 << (sig - 1)):
+                    break
+                time.sleep(0.01)
             child.send_signal(sig)
             output, _ = child.communicate(timeout=5)
             assert child.returncode == code
-            assert output.strip() == f"wake-end: reason={sig.name}"
+            assert output.strip() == f"wake-end: reason={sig.name} sender_pid={os.getpid()}"
         finally:
             if child.poll() is None:
                 child.kill()

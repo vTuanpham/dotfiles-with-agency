@@ -68,6 +68,13 @@ def transport(monkeypatch):
     return sockets, peers, responses
 
 
+def test_bridge_worker_cannot_target_even_an_explicit_root_home(transport, monkeypatch):
+    monkeypatch.setenv("AGENT_BRIDGE_WORKER", "1")
+    with pytest.raises(RuntimeError, match="Bridge owns wake delivery"):
+        client.Wake("target-thread", "/root-home").send("do not send")
+    assert not transport[0]
+
+
 def test_target_is_frozen_and_every_call_closes_connection(transport, monkeypatch):
     monkeypatch.setenv("CODEX_HOME", "/target-home")
     wake = client.Wake("target-thread")

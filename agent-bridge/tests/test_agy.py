@@ -85,9 +85,18 @@ def test_read_only_hooks_keep_user_hooks_and_explicit_command_rules(tmp_path):
     path = tmp_path / ".gemini/config/hooks.json"
     path.parent.mkdir(parents=True)
     path.symlink_to(original)
+    user_skills = tmp_path / "user-skills.json"
+    user_skills.write_text('{"exclude":["private"],"paths":["shared"]}')
+    skills = path.with_name("skills.json")
+    skills.symlink_to(user_skills)
 
     state = {"sandbox": "read-only", "cwd": str(tmp_path)}
     agy.prepare_permissions(tmp_path, state)
+    assert not skills.is_symlink()
+    assert json.loads(skills.read_text()) == {
+        "exclude": ["private", "codex-wake", "agent-baton"], "paths": ["shared"],
+    }
+    assert json.loads(user_skills.read_text())["exclude"] == ["private"]
     assert not path.is_symlink()
     hooks = json.loads(path.read_text())
     assert hooks["existing"] == user_hook["existing"]

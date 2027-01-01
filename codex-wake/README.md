@@ -9,14 +9,19 @@ only observation and delivery run on the host. Claude's visual
 
 ## Default workflow
 
+Bridge-managed workers leave delivery to the coordinator. Their hooks skip
+automatic notifications and the Wake client refuses explicit delivery, even
+with a supplied home or thread. Native Codex subagents retain their usual hooks.
+
 Launch a command normally with Codex's background terminal, continue independent
 work, then end the model turn. No wrapper, hand-written completion message, OS
 PID or terminal handle is required for the notification. The `Stop` hook captures
 newly observed running command items and starts a host observer. Once a
 captured command ends and the target is idle, it sends one notification with the
 native exit status, command item ID and a private captured-output path. Command
-logs start with a JSON line identifying the native turn, item, command and cwd,
-then a blank line and the captured output. This also identifies redirected commands.
+logs start with a JSON line identifying the native turn, item, command, cwd,
+status and exit code, then a blank line and the captured output. The header
+also preserves the terminal handle, launch source and duration when available.
 
 A synchronous Bash `PostToolUse` hook records results returned by the native tool,
 including a final `write_stdin` poll. The observer retires that exact command
@@ -134,8 +139,15 @@ still stops at its limits and the one closing notice carries every hit in its lo
 
 The built-in monitor prints `wake-end: reason=SIGTERM` or
 `wake-end: reason=SIGINT` when it receives that signal and exits with
-143 or 130 respectively. A native completion code alone carries no sender
-identity. For a reproducible Linux watcher failure, launch a disposable
+143 or 130 respectively. Between probes, Linux
+[`sigtimedwait`](https://docs.python.org/3/library/signal.html#signal.sigtimedwait)
+also records `sender_pid` when visible in the monitor's PID namespace.
+Signals during a probe can lack this field. A PID can be reused.
+
+For other commands, 143 is consistent with SIGTERM but can also be an explicit
+exit. Codex 0.180.0 reports the launch source, not a cancellation reason or
+sender. The logged `terminal_id` is a Codex handle, never a PID to signal.
+For a reproducible Linux watcher failure, launch a disposable
 copy under `strace -e trace=none -e signal=SIGTERM -o "$trace" -- COMMAND`
 with a private trace path. A delivered userspace signal can include
 `si_pid` in that log. [strace manual](https://strace.io/strace.1.html)

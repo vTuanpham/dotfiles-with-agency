@@ -149,6 +149,8 @@ def held(kind=None, *, all_sessions=False):
 
 
 def create(site, reason, by, ttl, kind="login", **extra):
+    if os.environ.get("AGENT_BRIDGE_WORKER"):
+        raise ValueError("Bridge workers must request human input through their coordinator (URGENT:).")
     owner = session()
     BATONS.mkdir(parents=True, exist_ok=True, mode=0o700)
     while True:

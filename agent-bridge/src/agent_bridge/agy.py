@@ -9,6 +9,7 @@ from pathlib import Path
 from agent_accounts import agy_auth
 
 from .core import (
+    ROOT_SKILLS,
     atomic_save,
     confirm_steer,
     link,
@@ -123,6 +124,21 @@ def prepare_permissions(home, state):
         permissions["deny"].append("write_file(*)")
     config["trustedWorkspaces"] = [state["cwd"]]
     atomic_save(settings, config)
+
+    # Existing homes may link the user's manifest. Replace only the job's directory entry.
+    path = home / ".gemini/config/skills.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        manifest = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        manifest = {}
+    if not isinstance(manifest, dict) or not isinstance(manifest.get("exclude", []), list):
+        raise ValueError("AGY skills.json must be an object with an optional exclude list")
+    excluded = manifest.setdefault("exclude", [])
+    for name in ROOT_SKILLS:
+        if name not in excluded:
+            excluded.append(name)
+    atomic_save(path, manifest)
 
     path = home / ".gemini/config/hooks.json"
     try:

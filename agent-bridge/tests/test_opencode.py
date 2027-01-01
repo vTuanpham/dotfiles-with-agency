@@ -248,7 +248,8 @@ def test_command_confines_both_modes_and_sets_permissions(monkeypatch, tmp_path)
     assert "prompt" not in cmd
     assert cmd[cmd.index("-m") + 1] == "openrouter/google/gemma-4-31b-it:free#high"
     assert json.loads(env["OPENCODE_CONFIG_CONTENT"]) == {
-        "permissions": opencode_input.rules(["webfetch", "websearch"], "ask"),
+        "permissions": opencode_input.rules(["webfetch", "websearch"], "ask")
+        + opencode_input.rules(["skill(codex-wake)", "skill(agent-baton)"], "deny"),
     }
 
     st["sandbox"] = "read-only"

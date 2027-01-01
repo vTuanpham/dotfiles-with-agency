@@ -18,6 +18,9 @@ agent-baton doctor             # checks the toast, typing, hooks and the phone p
 
 ## Commands
 
+Bridge workers route requests for human help to their coordinator with
+`URGENT:`. Baton refuses to create new handoffs in managed workers.
+
 For native tools, register `codex mcp add agent_baton -- agent-baton mcp`, then
 reload MCP configuration. Other harnesses can launch the same stdio command.
 Every call supplies the conversation owner: `codex:<CODEX_THREAD_ID>`,

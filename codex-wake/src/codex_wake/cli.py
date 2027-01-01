@@ -20,8 +20,20 @@ class MonitorTerminated(Exception):
     pass
 
 
-def terminate_monitor(_signum, _frame):
-    raise MonitorTerminated
+def terminate_monitor(signum, _frame):
+    raise MonitorTerminated(signum, None)
+
+
+def wait_for_probe(seconds):
+    # Only mask signals between probes. A child must inherit the normal signal mask.
+    signals = {signal.SIGTERM, signal.SIGINT}
+    previous = signal.pthread_sigmask(signal.SIG_BLOCK, signals)
+    try:
+        info = signal.sigtimedwait(signals - previous, seconds)
+        if info:
+            raise MonitorTerminated(info.si_signo, info.si_pid)
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, previous)
 
 
 def main(argv=None):
@@ -96,13 +108,15 @@ def main(argv=None):
             parser.error(str(exc))
         previous = signal.signal(signal.SIGTERM, terminate_monitor)
         try:
-            return monitor.run(policy, probe)
+            return monitor.run(policy, probe, sleep=wait_for_probe)
         except KeyboardInterrupt:
             print(f"{monitor.END} reason=SIGINT", flush=True)
             return 130
-        except MonitorTerminated:
-            print(f"{monitor.END} reason=SIGTERM", flush=True)
-            return 143
+        except MonitorTerminated as exc:
+            signum, sender = exc.args
+            detail = f" sender_pid={sender}" if sender and sender > 0 else ""
+            print(f"{monitor.END} reason={signal.Signals(signum).name}{detail}", flush=True)
+            return 128 + signum
         finally:
             signal.signal(signal.SIGTERM, previous)
     if args.action == "run":

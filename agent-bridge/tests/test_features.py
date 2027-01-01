@@ -15,6 +15,30 @@ def event(path, kind, **fields):
         stream.write(json.dumps({"kind": kind, **fields}) + "\n")
 
 
+def test_gpu_request_releases_runner_without_auto_answering_or_granting(monkeypatch, tmp_path):
+    from agent_bridge.status_inputs import unanswered
+
+    monkeypatch.setenv("AGENT_BRIDGE_ROOT_WAIT", "0")
+    state_path = tmp_path / "state.json"
+    state_path.write_text("{}")
+    event(tmp_path, "message", text="URGENT: GPU access needed, /dev/dxg missing")
+    event(tmp_path, "turn_completed")
+    cli.linger(tmp_path, {}, state_path, None)
+    assert unanswered(tmp_path, cli.events(tmp_path)) == 1
+    assert core.load_state(tmp_path) == {}
+    assert not (tmp_path / "steer").exists()
+
+
+@pytest.mark.parametrize("args", [["--help"], ["guide"], ["guide", "workflow"]])
+def test_worker_discovers_peer_workflow_without_job_launch_instructions(monkeypatch, capsys, args):
+    monkeypatch.setenv(core.WORKER_FLAG, "1")
+    monkeypatch.setattr(sys, "argv", ["agent-bridge", *args])
+    cli.main()
+    output = capsys.readouterr().out
+    assert "agent-bridge peers" in output and "agent-bridge waiting" in output
+    assert "agent-bridge start" not in output and "agent-resources cancel" in output
+
+
 def test_linger_auto_answers_urgent_and_keeps_runner_until_resume(monkeypatch, tmp_path):
     monkeypatch.setenv("AGENT_BRIDGE_ROOT_WAIT", "0")
     state_path = tmp_path / "state.json"

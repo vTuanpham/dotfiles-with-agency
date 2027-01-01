@@ -243,6 +243,29 @@ Workers carry `AGENT_BRIDGE_WORKER`, which blocks job launches, so root
 access does not grant workers permission to start more jobs. Worker sandboxing
 remains in place.
 
+### Worker access
+
+`agent-bridge --help` and `agent-bridge guide` show the [worker guide](src/agent_bridge/guide/worker.md)
+inside a managed job. All four backends retain shared engineering skills.
+Bridge disables Wake and Baton skills in job-local settings using
+[Codex selectors](https://learn.chatgpt.com/docs/build-skills),
+[Claude overrides](https://code.claude.com/docs/en/skills),
+[AGY exclusions](https://antigravity.google/docs/customization-discovery/) and
+[OpenCode permissions](https://opencode.ai/docs/skills/).
+AGY's CLI-specific skill directories can override its exclusions.
+Codex jobs also disable the Baton and Orbit MCP servers. The worker prompt
+sets the delegation rule for browser, desktop, GitHub and other integrations.
+Their native permissions still govern access. Relaunch idle jobs to refresh settings.
+
+### WSL GPU
+
+`./install.sh --apply bridge-gpu` installs a private copy of the Bridge device
+launcher in `~/.local/libexec/agent-bridge-gpu`. The default install includes it.
+[Codex checks its sandbox launcher](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/sandboxing/src/bwrap.rs#L472-L496)
+and skips user-writable Git checkouts. Only jobs granted `--gpu` put this
+directory on PATH. Keep it outside worker-writable directories. For launch,
+recovery and revocation use `agent-bridge guide workflow`.
+
 ## Model references
 
 Shared model selection and reference maintenance belong to [agent-models](../agent-models/README.md).

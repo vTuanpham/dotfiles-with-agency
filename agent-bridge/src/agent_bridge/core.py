@@ -29,6 +29,7 @@ URGENT_KINDS = {
 HOME = Path(os.environ.get("AGENT_BRIDGE_HOME", "~/.local/state/agent-bridge")).expanduser()
 JOBS = HOME / "jobs"
 ARCHIVE = HOME / "archive.jsonl"
+ROOT_SKILLS = ("codex-wake", "agent-baton")
 MESSAGING_RULE = (
     "You work for a coordinator who reads your messages live. Every message you write is logged. "
     "Default messages are INFO: the coordinator reads them whenever convenient, so keep them few "
@@ -45,14 +46,16 @@ MESSAGING_RULE = (
     "concrete cross-area requests or hand-offs, not chatter; replies arrive as '[from <name>] ...'. "
     "These job channels need no native session discovery. Native agent-bridge message send "
     "is root-to-root only; never use it or ask the coordinator to relay peer traffic. "
+    "Use agent-bridge guide worker for available tools. Root handles human contact, account changes "
+    "and wake delivery. Use browser, desktop, GitHub or external integrations only when delegated. "
     "Coordinator steers may arrive mid-turn as user messages; follow them. You are a delegated worker "
     "and must never start agent-bridge jobs or independent harness sessions. "
     "Use native subagents only when your coordinator explicitly authorizes them in the brief or a steer; "
     "manage their scope, concurrency and results within this job's sandbox and resource caps. "
     "For heavy commands use agent-resources run --mem SIZE -- <command>; "
     "read agent-resources guide first for admission, sizing, cancellation and inherited caps. "
-    "If the job's sandbox lacks a GPU device required for the task, send an URGENT message naming "
-    "the missing device and wait for the coordinator to resolve access before further GPU checks. "
+    f"If required GPU access is missing, finish with '{gpu.REQUEST}' followed by the device and check "
+    "that failed. End the turn so root can relaunch with the device grant. "
     "Light commands run directly. Never detach or nest the wrapper; start a heavy run as your harness's "
     "background job and collect it on completion, so coordinator steers still reach you meanwhile. "
     "Use --exclusive only for timing measurements. Queue waits and root pauses are normal; "
@@ -60,7 +63,7 @@ MESSAGING_RULE = (
     "Before a long silent build, benchmark, peer or external wait, use agent-bridge waiting "
     "--on command|peer|root|external|dependency --for 20m --note 'short reason'; "
     "add --peer NAME for a sibling. Your next tool call or message clears it. "
-    "A read-only Codex worker cannot write this declaration; report the wait in a normal message instead."
+    "If the sandbox blocks shell commands or this declaration, report the wait in a normal message instead."
 )
 REDELIVERED = "(redelivered after a runner restart; skip it if you already handled it)"
 

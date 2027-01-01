@@ -4,7 +4,7 @@ import stat
 import agent_session
 import pytest
 
-from agent_bridge import core, groups
+from agent_bridge import core, gpu, groups
 from agent_bridge.status_model import WakePolicy
 
 
@@ -20,6 +20,7 @@ def isolated_bridge_environment(monkeypatch, tmp_path):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("AGENT_RESOURCES_HOME", str(tmp_path / "heavy"))
     monkeypatch.setattr(core, "JOBS", tmp_path / "jobs")
+    monkeypatch.setattr(gpu, "LAUNCHER", gpu.SOURCE)
     # Existing lifecycle tests use immediate completions; policy tests exercise the production settle window.
     monkeypatch.setattr(groups, "DEFAULT_POLICY", WakePolicy(settle_seconds=0))
 
