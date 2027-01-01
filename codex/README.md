@@ -23,8 +23,13 @@ Codex CLI config under `~/.codex`.
   when Codex fingerprints the cache's Git metadata. A local marketplace with a pinned bundle avoids
   automatic Git refreshes and can be updated manually. [Codex issue #63133](https://github.com/openai/codex/issues/63133)
 - `preferred-codex-settings.config.toml`: an alternative set of preferred model and effort settings.
-- `model-catalogs/`: the generated model catalog's overrides and its hourly refresher; see its README. The
-  generated catalog itself is not tracked.
+
+`model_context_window = 1_000_000` targets one million tokens across model switches
+and new models. [Codex caps the target](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/models-manager/src/model_info.rs#L17-L26)
+at the selected model's advertised maximum when present. The usable window and
+auto-compaction threshold stay under Codex control. On older installs, replace
+`model_catalog_json` with this setting and remove the `model-catalogs/refresh.sh`
+crontab entry so Codex uses its own catalog.
 
 [Agent Bridge](../agent-bridge/README.md) drives Codex workers;
 the separate `codex-auth` tool manages account selection and reads locally cached quota.

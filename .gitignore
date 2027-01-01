@@ -40,7 +40,7 @@ extension-host-config.json
 /chrome/.config/google-chrome*/
 /chrome/.config/chromium/
 
-# Codex regenerates this catalog from the server and tracked overrides.
+# Keep generated catalogs and login links from older Codex installs private.
 codex/.codex/model-catalogs/gpt-6-models.json
 codex/.codex/model-catalogs/.fetch-home/
 codex/.codex/model-catalogs/refresh.err

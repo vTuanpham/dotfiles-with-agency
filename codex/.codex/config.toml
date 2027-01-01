@@ -1,7 +1,6 @@
 model = "gpt-6.1-sol"
-# Keep per-model context in the catalog; do not add a global model_context_window override.
-# The catalog is generated (live server catalog + overrides.json); see model-catalogs/README.md.
-model_catalog_json = "model-catalogs/gpt-6-models.json" # relative to CODEX_HOME
+# Codex caps the target at each model's advertised maximum.
+model_context_window = 1_000_000
 personality = "pragmatic"
 approvals_reviewer = "auto_review"
 plan_mode_reasoning_effort = "max"

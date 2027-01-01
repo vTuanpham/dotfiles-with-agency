@@ -31,7 +31,7 @@ from .core import (
 )
 
 QUOTA_READ = 120  # seconds between account limit reads while a turn runs
-SHARED = ("AGENTS.md", "skills", "plugins", "rules", "hooks.json", "model-catalogs")
+SHARED = ("AGENTS.md", "skills", "plugins", "rules", "hooks.json")
 
 
 def real_home():

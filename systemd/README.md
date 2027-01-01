@@ -33,7 +33,6 @@ running; the Windows tracker task can wake it.
 | WSL `systemd --user` | `agent-lab-gc.timer` | Weekly `agent-lab gc --apply`, using each retired lab's grace period |
 | WSL `systemd --user` | `agent-bridge-gc.timer` | Daily `agent-bridge gc --apply`, within 15 minutes of midnight or after a missed run |
 | WSL `systemd` | `tailscaled`, plus the `tailscale serve` TCP forwards for the baton phone path | The forwards persist in Tailscale's own state |
-| User crontab | hourly Codex model-catalog refresh | Documented in `codex/.codex/model-catalogs/README.md`; check with `crontab -l` |
 | User crontab | local `wsl-prune-daily` at startup and hourly at :23 | A lock prevents overlap and the last successful run gates pruning for 24 hours |
 | Windows Task Scheduler | `WslCompact` checks for weekly Ubuntu disk compaction | [Manual setup and missed-run reminders](../windows/README.md#wsl-disk-cleanup) |
 | Windows Task Scheduler | `CodexResetTracker`: wakes WSL and starts the tracker at logon, unlock and wake | Created by the tracker's `windows-startup install --force`; runs `wsl.exe` through `conhost.exe --headless` so no console opens |

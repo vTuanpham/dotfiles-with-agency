@@ -4,9 +4,9 @@ that differs from the repo is reported and left alone."""
 import json
 import os
 from pathlib import Path
-import re
 import subprocess
 import tempfile
+import tomllib
 import unittest
 
 root = Path(__file__).resolve().parents[1]
@@ -181,7 +181,9 @@ class InstallTests(unittest.TestCase):
             self.assertTrue((home / ".claude/settings.json").is_file())
             self.assertFalse((home / "README.md").exists())
             self.assertFalse((home / ".claude/hooks/README.md").exists())
-            self.assertFalse((home / ".codex/model-catalogs/README.md").exists())
+            codex = tomllib.loads((home / ".codex/config.toml").read_text())
+            self.assertEqual(codex["model_context_window"], 1_000_000)
+            self.assertNotIn("model_catalog_json", codex)
 
 
     def test_hooks_are_added_to_an_existing_file_without_losing_anything_and_only_once(self):
@@ -344,11 +346,6 @@ class InstallTests(unittest.TestCase):
                 self.assertEqual(install(tmp, "--apply", "hooks").returncode, 0)
                 self.assertEqual(json.loads(live.read_text()),
                                  {"plugins": ["./mine", "./bridge-tabs"], "animations": False})
-
-    def test_the_cron_line_is_a_valid_five_field_entry(self):
-        line = re.search(r"local line='([^']+)'", script.read_text()).group(1)
-
-        self.assertRegex(line, r"^\d+ \* \* \* \* \$HOME/\S+ >/dev/null 2>>\$HOME/\S+$")
 
 
 if __name__ == "__main__":

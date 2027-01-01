@@ -10,7 +10,7 @@
 #   ./install.sh --apply links    do only the named steps
 #   ./install.sh --apply agy-launcher  install Bridge's AGY entry point on Linux
 #
-# Default steps, in order: apt tools uvtools npm links systemd snapshots hooks githooks cron check
+# Default steps, in order: apt tools uvtools npm links systemd snapshots hooks githooks check
 set -euo pipefail
 
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -343,18 +343,6 @@ step_githooks() {
   fi
 }
 
-# --- the hourly Codex model-catalog refresh ------------------------------------------------------------------
-step_cron() {
-  # shellcheck disable=SC2016 # $HOME stays literal: cron expands it
-  local line='17 * * * * $HOME/.codex/model-catalogs/refresh.sh >/dev/null 2>>$HOME/.codex/model-catalogs/refresh.err'
-  if [[ ! -x $HOME/.codex/model-catalogs/refresh.sh ]]; then say "  no refresh.sh yet; run the snapshots step first"; return 0; fi
-  if crontab -l 2>/dev/null | grep -qF 'model-catalogs/refresh.sh'; then
-    say "  already in the crontab"
-  else
-    act bash -c "(crontab -l 2>/dev/null; echo '$line') | crontab -"
-  fi
-}
-
 # --- checks that never source credentials ---------------------------------------------------------------------
 step_check() {
   zsh -n "$REPO/shell/.zshrc" && bash -n "$REPO/shell/.bashrc" && say "  shell syntax ok"
@@ -363,7 +351,7 @@ step_check() {
   python3 -B "$REPO/tests/check_public.py" --changed && say "  nothing uncommitted breaks the public-facing rules"
 }
 
-STEPS=(apt tools uvtools npm links systemd snapshots hooks githooks cron check)
+STEPS=(apt tools uvtools npm links systemd snapshots hooks githooks check)
 OPTIONAL_STEPS=(agy-launcher)
 selected=()
 for arg in "$@"; do
