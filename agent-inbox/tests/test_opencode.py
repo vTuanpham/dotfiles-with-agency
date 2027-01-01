@@ -557,12 +557,15 @@ def test_service_redirect_never_replays_credentials_to_another_host(tmp_path, mo
     assert len(calls) == 1 and calls[0][1] == "/api/info"
 
 
+@pytest.mark.parametrize("version", ["2.2.6", "2.5.1", "2.7.0"])
 @pytest.mark.parametrize("change", [{}, {"version": "2.0.3"}, {"pid": 124}, {"pid": True}])
-def test_current_service_identity_is_checked_against_the_native_info_endpoint(tmp_path, monkeypatch, change):
+def test_current_service_identity_is_checked_against_the_native_info_endpoint(
+    tmp_path, monkeypatch, change, version,
+):
     path = tmp_path / "service.json"
     path.write_text(json.dumps({"url": "http://127.0.0.1:12345", "password": "fixture",
-                                "version": "2.2.6", "pid": 123, "id": "fixture"}))
-    info = {"version": "2.2.6", "pid": 123, "hostname": "localhost", "paths": {},
+                                "version": version, "pid": 123, "id": "fixture"}))
+    info = {"version": version, "pid": 123, "hostname": "localhost", "paths": {},
             "urls": {}, "capabilities": {}, **change}
     calls = []
 

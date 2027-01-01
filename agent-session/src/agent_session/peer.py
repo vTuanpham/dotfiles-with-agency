@@ -9,6 +9,7 @@ from . import HARNESSES
 
 INBOX_VERSION = 1
 INBOX_FRAME_LIMIT = 128 * 1024
+OPENCODE_SERVICE_VERSIONS = ("2.2.6", "2.5.1", "2.7.0")
 
 
 def address(value):

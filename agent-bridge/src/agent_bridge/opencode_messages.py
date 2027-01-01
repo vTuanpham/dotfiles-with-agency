@@ -7,10 +7,10 @@ import os
 from pathlib import Path
 from urllib.parse import quote, urlsplit
 
+from agent_session.peer import OPENCODE_SERVICE_VERSIONS
+
 from .message_store import process_start, read
 from .messages import envelope, session_cwd
-
-SERVICE_VERSIONS = ("2.2.6", "2.5.1")
 
 
 class Connection:
@@ -32,7 +32,7 @@ class Connection:
             or not parsed.port
             or type(data.get("pid")) is not int
             or data["pid"] <= 0
-            or data.get("version") not in SERVICE_VERSIONS
+            or data.get("version") not in OPENCODE_SERVICE_VERSIONS
             or not isinstance(data.get("password"), str)
             or not data["password"]
             or len(data["password"]) > 1024

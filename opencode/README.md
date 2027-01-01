@@ -4,8 +4,8 @@
 
 OpenCode's user config under `~/.config/opencode`.
 
-The installer restores OpenCode 2.2.6 from its official V2 installer, matching
-the inbox adapter's verified protocol.
+The installer restores [OpenCode 2.7.0](https://github.com/anomalyco/opencode/releases/tag/v2.7.0)
+from its official V2 installer. Bridge and Inbox verify the running service version.
 
 - `AGENTS.md`: **live**, appendable OpenCode preferences.
 - `cli.json`: interface preferences (word-wrapped diffs, no sidebar). A snapshot.

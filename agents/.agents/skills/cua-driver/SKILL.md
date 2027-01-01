@@ -27,6 +27,9 @@ foreground preferences. A current task restriction takes precedence.
 4. End only this task's session with `end_session` to stop its recording and remove its cursor.
    Close only disposable windows created for this task. Leave the daemon running.
 
+For missing notification icons or native menus, use the
+[scoped tray checks](../../../../computer-use/README.md#windows-tray-icons-and-popup-menus).
+
 One coordinator owns the desktop. Windows sessions share the human's apps.
 Physical input and focus changes require explicit permission.
 Do not move or resize WSLg windows hosted by `msrdc.exe` through Windows.

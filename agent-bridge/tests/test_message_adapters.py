@@ -146,7 +146,7 @@ def test_opencode_wrong_or_queued_receipt_never_retries(monkeypatch, bad):
     assert calls == ["GET", "POST"]
 
 
-@pytest.mark.parametrize("version", ["2.2.6", "2.5.1"])
+@pytest.mark.parametrize("version", ["2.2.6", "2.5.1", "2.7.0"])
 def test_opencode_private_service_auth_and_process_identity(monkeypatch, tmp_path, version):
     path = tmp_path / "state/opencode/service.json"
     path.parent.mkdir(parents=True)

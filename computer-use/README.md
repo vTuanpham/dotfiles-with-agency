@@ -34,12 +34,12 @@ $installer = Invoke-RestMethod https://cua.ai/driver/install.ps1
 If `cua-driver status` reports a stopped daemon, run `cua-driver autostart kick`.
 From WSL, check `cua-driver status`, `cua-driver doctor` and `cua-driver update --json`.
 To select a specific published build, replace `-Channel stable` with
-`-Release 0.87.0` for [Windows 0.87.0](https://github.com/trycua/cua/releases/tag/cua-driver-rs-v0.87.0).
+`-Release 0.91.1` for [Windows 0.91.1](https://github.com/trycua/cua/releases/tag/cua-driver-rs-v0.91.1).
 The executable path stays the same across upgrades.
 
 ## Visible pointer
 
-Use `cua-driver config show` to check the running daemon. Windows 0.87.0
+Use `cua-driver config show` to check the running daemon. Windows 0.91.1
 exposes `agent_cursor.enabled` and `cursor.badges`. Keep the pointer enabled
 and badges minimal. Physical pointer input requires explicit permission.
 
@@ -61,7 +61,7 @@ checks cached targets and can return smaller updates. Read the window again on
 `target_changed`. Keep explicit observation and verification. Set
 `include_screenshot: false` on every controls-only read.
 
-Check `cua-driver describe set_config` first. Windows 0.87.0 does not list
+Check `cua-driver describe set_config` first. Windows 0.91.1 does not list
 `fast_path`. On builds that do, `cua-driver set_config '{"fast_path":"on"}'` sets the running daemon.
 `setx.exe CUA_DRIVER_FAST_PATH on` sets the Windows user default for future
 starts. Use `off` in both commands to disable it.
@@ -100,6 +100,33 @@ For [WSLg windows](https://github.com/microsoft/wslg/issues/1116), a Windows
 geometry readback cannot establish Linux input alignment. Follow the skill's
 restrictions on moving and resizing those windows. [Agent Baton](../agent-baton/README.md)
 owns human handoffs and secret entry.
+
+## Windows tray icons and popup menus
+
+Keep recording and full-display capture off. Start with
+[`list_windows`](https://cua.ai/docs/cua-driver/reference/mcp-tools/apps-windows-and-screen#list_windows)
+for the owning PID and `get_window_state` with `include_screenshot: false`.
+Windows Cua 0.87.0 can omit the taskbars and native popup menus. To check
+Explorer's shell windows without printing unrelated window titles, set
+`pid` to Explorer's PID and `session` to the current Cua session label.
+
+```sh
+cua-driver debug_window_info "$(jq -cn --argjson pid "$pid" --arg session "$session" '{pid,session}')" |
+  jq '.windows[] | select(.class_name | IN("Shell_TrayWnd", "Shell_SecondaryTrayWnd", "NotifyIconOverflowWindow")) | {class_name,hwnd}'
+```
+
+A diagnostic HWND may still fail as a Cua window ID. Report that gap.
+For read-only checks, verify the owner and class again before using
+[UI Automation from the handle](https://learn.microsoft.com/en-us/dotnet/api/system.windows.automation.automationelement.fromhandle).
+Search only the notification area (`TrayNotifyWnd`) or the open overflow
+window for the expected accessible name. Absence from a closed flyout is inconclusive.
+
+For an app you control, check the icon rectangle with
+[Shell_NotifyIconGetRect](https://learn.microsoft.com/en-us/windows/win32/api/shellapi/nf-shellapi-shell_notifyicongetrect)
+using the registered GUID or callback HWND and icon ID. Inspect the app's
+own popup **HMENU** with [GetMenuItemInfoW](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getmenuiteminfow).
+An HWND cannot substitute for an HMENU. Neither check authorizes clicking
+coordinates or invoking menu commands.
 
 ## ChatGPT on Windows
 

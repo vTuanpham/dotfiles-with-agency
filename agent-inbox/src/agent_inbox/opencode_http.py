@@ -6,6 +6,8 @@ import stat
 from pathlib import Path
 from urllib.parse import urlencode, urlsplit
 
+from agent_session.peer import OPENCODE_SERVICE_VERSIONS
+
 from .models import decode_json, fields, text
 
 
@@ -37,7 +39,7 @@ class Connection:
                 or parsed.username or parsed.password or parsed.path or parsed.query or parsed.fragment
                 or not parsed.port or type(data["pid"]) is not int or data["pid"] <= 0):
             raise ValueError("Expected a local OpenCode service")
-        if data["version"] != "2.2.6":
+        if data["version"] not in OPENCODE_SERVICE_VERSIONS:
             raise ValueError("Unsupported OpenCode protocol version")
         password = text(data["password"], "service credential", 1024)
         self.port = parsed.port

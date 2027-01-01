@@ -77,10 +77,10 @@ quoting from `awk 'NR>=80'`, leaving a `>=80` redirect and a stray `=80` file.
 Prefer a read tool for line ranges; recover omitted output with `rtk recall` or
 a focused read. Shell quoting alone is not a reason to bypass filtering.
 
-### Local fixes (RTK 1.1.0)
+### Local fixes (RTK 1.4.0)
 
 [summary-results.patch](patches/summary-results.patch) applies to the official
-[v1.1.0 source](https://github.com/rtk-ai/rtk/tree/v1.1.0). It identifies test
+[v1.4.0 source](https://github.com/rtk-ai/rtk/tree/v1.4.0). It identifies test
 results from runner records, preserves their reported counts, and retains failed
 test output. A jq `test(...)` expression, a `test_*.py` filename, or a passing
 test title containing "failed" no longer creates a test result or failure.
@@ -101,7 +101,7 @@ commands. With recovery disabled or unavailable, it shows the original output.
 `git add` as staged and prints the exit code before a rejected commit's diagnostics.
 
 Apply `patch -p1 < /path/to/dotfiles-with-agency/rtk/patches/summary-results.patch`
-in a clean RTK v1.1.0 checkout, then apply `command-boundaries.patch`,
+in a clean RTK v1.4.0 checkout, then apply `command-boundaries.patch`,
 `output-recovery.patch` and `git-commit.patch` the same way.
 Build its normal release with Rust 1.91 or later:
 `cargo build --locked --release --bin rtk -j 2`, through host resource admission.
